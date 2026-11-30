@@ -1077,8 +1077,15 @@ export default function InspectionCapture() {
         <div className="sheet-toolbar">
           {/* One button per drawing file on the sheet's revision (sheet 2, a
               detail drawing...). Falls back to image_path alone in case
-              files didn't come back with the drawing. */}
-          {(drawing.files || (drawing.image_path ? [{ id: "primary", file_path: drawing.image_path }] : [])).map(
+              files didn't come back with the drawing, and -- for an
+              operation template with no drawing of its own -- to the part's
+              Final drawing (part_drawing_files, see GET /api/drawings/:id). */}
+          {(drawing.files?.length
+            ? drawing.files
+            : drawing.image_path
+              ? [{ id: "primary", file_path: drawing.image_path }]
+              : drawing.part_drawing_files || []
+          ).map(
             (f, i, all) => (
               <a
                 key={f.id}

@@ -58,16 +58,39 @@ function getDrawingFiles(drawing) {
   ];
 }
 
+// The part's latest Final Inspection revision that actually has a drawing
+// file. The part drawing is normally uploaded once, on Final, so an
+// operation template (Set-up, In-Process, Samples) with no file of its own
+// borrows these -- see getDrawingDetail below.
+const getLatestFinalDrawingWithFile = db.prepare(
+  `SELECT * FROM balloon_drawings
+   WHERE part_id = ? AND operation_id IS NULL AND image_path IS NOT NULL AND image_path <> ''
+   ORDER BY version DESC LIMIT 1`
+);
+
 // The full drawing shape every read/write route returns: the row plus its
 // active points (retired ones are only shown on the past inspections that
-// used them, see getInspectionDetail) and its drawing files.
+// used them, see getInspectionDetail) and its drawing files. An operation
+// template revision with no drawing file of its own also gets
+// part_drawing_files (+ part_drawing_rev): the part's Final drawing, for its
+// Data Sheets to show instead. Kept separate from `files` so the template
+// editor never treats the Final's files as this revision's own (e.g. offers
+// to delete them).
 function getDrawingDetail(id) {
   const drawing = db.prepare("SELECT * FROM balloon_drawings WHERE id = ?").get(id);
   if (!drawing) return null;
   const points = db
     .prepare("SELECT * FROM balloon_points WHERE drawing_id = ? AND retired_at IS NULL ORDER BY sort_order")
     .all(id);
-  return { ...drawing, points, files: getDrawingFiles(drawing) };
+  const detail = { ...drawing, points, files: getDrawingFiles(drawing) };
+  if (drawing.operation_id && detail.files.length === 0) {
+    const finalDrawing = getLatestFinalDrawingWithFile.get(drawing.part_id);
+    if (finalDrawing) {
+      detail.part_drawing_files = getDrawingFiles(finalDrawing);
+      detail.part_drawing_rev = finalDrawing.revision_label || null;
+    }
+  }
+  return detail;
 }
 
 // GET /api/drawings/:id

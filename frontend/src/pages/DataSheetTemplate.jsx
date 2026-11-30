@@ -754,6 +754,12 @@ export default function DataSheetTemplate() {
                   Rev without starting a new revision.
                 </p>
               </>
+            ) : drawing.part_drawing_files?.length ? (
+              <p className="muted">
+                No drawing uploaded for this operation — its Data Sheets show the part's Final drawing
+                {drawing.part_drawing_rev ? ` (Rev ${drawing.part_drawing_rev})` : ""} instead. Upload one with the
+                form above only if this operation needs a different drawing.
+              </p>
             ) : (
               <p className="muted">
                 No drawing image uploaded yet for this revision — you can still set up Find# columns below, and
