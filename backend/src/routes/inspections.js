@@ -176,9 +176,9 @@ function requiredOperations(inspection) {
 // GET /api/inspections?part_id=1&type=final&client_id=1&status=approved&date_from=2026-01-01&date_to=2026-12-31&operation_id=1&job_number=12345
 // A "blank" Data Sheet: opened (still in_progress, never signed) but nothing
 // recorded on it -- no measurements, 100% tallies, sample-log rows, photos
-// or certs. Header fields alone don't count. These can be discarded by QC
-// and (for their own In-Process sheets) Operators, not just admin/supervisor
-// -- see DELETE /:id. `i` must be the inspections alias in scope.
+// or certs. Header fields alone don't count. Deleting one skips Recently
+// Deleted, since there's nothing to recover -- see DELETE /:id. `i` must be
+// the inspections alias in scope.
 const IS_BLANK_SQL = `(
   i.status = 'in_progress'
   AND NOT EXISTS (SELECT 1 FROM signatures x WHERE x.inspection_id = i.id)
@@ -1656,16 +1656,18 @@ router.put("/:id/unlock", attachRole, requireRole("qc", "admin", "supervisor", "
 });
 
 // DELETE /api/inspections/:id  (cascades to its measurements and signatures)
-// Deliberately narrower than every other write route on this file -- QC can
-// create/edit/sign a Data Sheet but not erase an already-saved one. Only
-// admin and supervisor (a role that exists mainly for this) can delete any
-// sheet. The one exception is a blank sheet (IS_BLANK_SQL -- opened but
-// nothing ever recorded): QC can discard any of those, and an Operator can
-// discard their own Operator In-Process ones for an assigned customer.
+// Admin, Supervisor and QA Manager can delete any Data Sheet, signed or not.
+// Every other user can delete a sheet only while it's still open
+// (in_progress) and has never been signed -- an unlocked sheet still has its
+// old signature on record, so it stays admin/supervisor-only -- and only if
+// they created it themselves. Recorded data is fine either way: a sheet with
+// anything on it goes to Recently Deleted (see below), so it's recoverable.
+// Mirrored on the frontend by lib/roles.js's canDeleteInspection.
 router.delete("/:id", attachRole, (req, res) => {
   const target = db
     .prepare(
-      `SELECT i.id, i.type, p.client_id, o.scope AS operation_scope, ${IS_BLANK_SQL} AS is_blank,
+      `SELECT i.id, i.type, i.status, i.created_by, p.client_id, ${IS_BLANK_SQL} AS is_blank,
+              EXISTS (SELECT 1 FROM signatures s WHERE s.inspection_id = i.id) AS ever_signed,
               p.part_number, i.job_number, i.po_number, i.date, o.name AS operation_name
        FROM inspections i
        JOIN parts p ON p.id = i.part_id
@@ -1675,25 +1677,20 @@ router.delete("/:id", attachRole, (req, res) => {
     .get(req.params.id);
   if (!target) return res.status(404).json({ error: "Inspection not found" });
 
-  // Checked against every role the user holds (see lib/roles.js): the most
-  // permissive one that applies wins.
+  // Checked against every role the user holds (see lib/roles.js).
   if (!hasRole(req.user, "admin", "supervisor", "qa_manager")) {
-    if (!hasRole(req.user, "qc")) {
-      if (!hasRole(req.user, "operator")) {
-        return res.status(403).json({ error: "You don't have permission to delete Data Sheets." });
-      }
-      if (target.type !== "in_process" || target.operation_scope !== "in_process_operator") {
-        return res.status(403).json({ error: "Operators can only discard their own In-Process Data Sheets." });
-      }
-      if (!isAssignedToClient(req.user.id, target.client_id)) {
-        return res.status(403).json({ error: "You're not assigned to this customer." });
-      }
-    }
-    if (!target.is_blank) {
-      return res.status(409).json({
-        error:
-          "This Data Sheet already has recorded data, so it can't be discarded. Ask an admin or supervisor to delete it.",
+    if (target.created_by !== req.user.id) {
+      return res.status(403).json({
+        error: "You can only delete Data Sheets you created. Ask an admin or supervisor to delete this one.",
       });
+    }
+    if (target.status !== "in_progress" || target.ever_signed) {
+      return res.status(409).json({
+        error: "This Data Sheet has been signed, so it can't be deleted. Ask an admin or supervisor to delete it.",
+      });
+    }
+    if (isCustomerRestricted(req.user) && !isAssignedToClient(req.user.id, target.client_id)) {
+      return res.status(403).json({ error: "You're not assigned to this customer." });
     }
   }
 

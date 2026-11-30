@@ -2,17 +2,11 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import { hasAnyRole } from "../lib/roles";
+import { hasAnyRole, canDeleteInspection, DELETE_ANY_INSPECTION_ROLES } from "../lib/roles";
 import { inspectionLabel, resultStatus, resultLabel } from "../lib/format";
 import { useConfirm } from "../hooks/useConfirm";
 import PageNav from "../components/PageNav";
 import TemplateEditLink from "../components/TemplateEditLink";
-
-// This deletes any inspection -- matches backend/src/routes/inspections.js's
-// DELETE /:id and OperationDetail.jsx's own guard for the same action
-// scoped to an operation. Only admin/supervisor can erase a sheet with
-// recorded data; QC can only discard blank ones (see canDiscardBlank below).
-const CAN_DELETE_ROLES = ["admin", "supervisor", "qa_manager"];
 
 // The "Data Sheet" folder at the top is the entry point an inspector opens
 // every time an inspection is needed: it resumes the currently open (in
@@ -22,8 +16,7 @@ export default function Inspections() {
   const { partId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const canDelete = hasAnyRole(user, CAN_DELETE_ROLES);
-  const canDiscardBlank = canDelete || hasAnyRole(user, ["qc"]);
+  const canDeleteAny = hasAnyRole(user, DELETE_ANY_INSPECTION_ROLES);
   const [searchParams] = useSearchParams();
   // Defaults to "final" -- the original, still-only-supported value for the
   // normal QC path (see Clients.jsx for where a non-default type comes from).
@@ -69,22 +62,18 @@ export default function Inspections() {
     setContextMenu({ inspectionId: inspection.id, x: e.clientX, y: e.clientY });
   };
 
-  // Blank sheets (opened, nothing recorded -- see IS_BLANK_SQL in the
-  // backend) get a visible Discard button for the wider set of roles below,
-  // since right-click isn't a thing on the shop-floor tablets.
-  const handleDiscard = async (inspection) => {
-    if (!(await confirm("Discard this empty Data Sheet? Nothing has been recorded on it."))) return;
-    try {
-      await api.deleteInspection(inspection.id);
-      load();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
+  // Open, never-signed sheets get a visible Delete/Discard button (right-click
+  // isn't a thing on the shop-floor tablets); see lib/roles.js's
+  // canDeleteInspection for who may delete which. Admin/Supervisor/QA Manager
+  // can also right-click any row, signed or not.
+  const showDeleteButton = (i) => i.status === "in_progress" && !i.signed_by_id && canDeleteInspection(user, i);
 
   const handleDelete = async (inspection) => {
     setContextMenu(null);
-    if (!(await confirm("Delete this inspection? An admin can restore it from Recently Deleted if needed."))) return;
+    const message = inspection.is_blank
+      ? "Discard this empty Data Sheet? Nothing has been recorded on it."
+      : "Delete this Data Sheet? An admin can restore it from Recently Deleted if needed.";
+    if (!(await confirm(message))) return;
     try {
       await api.deleteInspection(inspection.id);
       load();
@@ -150,7 +139,7 @@ export default function Inspections() {
       {error && <p className="error">{error}</p>}
 
       <h2>Inspection History</h2>
-      {canDelete && <p className="muted">Right-click an inspection to delete it.</p>}
+      {canDeleteAny && <p className="muted">Right-click an inspection to delete it.</p>}
       {groupByYear(inspections).map(([year, yearInspections]) => (
         <div key={year}>
           <h3>{year}</h3>
@@ -159,7 +148,7 @@ export default function Inspections() {
               <li
                 key={i.id}
                 className="card card-row"
-                onContextMenu={canDelete ? (e) => handleContextMenu(e, i) : undefined}
+                onContextMenu={canDeleteAny ? (e) => handleContextMenu(e, i) : undefined}
               >
                 <Link to={`/inspections/${i.id}`}>
                   <strong>{inspectionLabel(i)}</strong>
@@ -167,9 +156,9 @@ export default function Inspections() {
                   <span className={`status status-${resultStatus(i)}`}>{resultLabel(resultStatus(i))}</span>
                   {!!i.is_blank && <span className="muted blank-note"> · nothing recorded</span>}
                 </Link>
-                {!!i.is_blank && canDiscardBlank && (
-                  <button type="button" className="discard-btn" onClick={() => handleDiscard(i)}>
-                    Discard
+                {showDeleteButton(i) && (
+                  <button type="button" className="discard-btn" onClick={() => handleDelete(i)}>
+                    {i.is_blank ? "Discard" : "Delete"}
                   </button>
                 )}
               </li>

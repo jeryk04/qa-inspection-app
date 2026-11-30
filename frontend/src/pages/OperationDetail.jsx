@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import { hasAnyRole } from "../lib/roles";
+import { hasAnyRole, canDeleteInspection, DELETE_ANY_INSPECTION_ROLES } from "../lib/roles";
 import { inspectionLabel, resultStatus, resultLabel } from "../lib/format";
 import { useConfirm } from "../hooks/useConfirm";
 import PageNav from "../components/PageNav";
@@ -10,11 +10,6 @@ import TemplateEditLink from "../components/TemplateEditLink";
 
 // Matches DataSheetTemplate.jsx's own guard.
 const TEMPLATE_EDIT_ROLES = ["qc", "admin", "engineer", "supervisor", "qa_manager"];
-// This deletes any inspection (not the operation) -- matches backend/src/
-// routes/inspections.js's DELETE /:id, where only admin/supervisor can erase
-// a sheet with recorded data. QC, and an Operator on their own In-Process
-// list, can only discard blank ones (see canDiscardBlank below).
-const CAN_DELETE_ROLES = ["admin", "supervisor", "qa_manager"];
 
 // Mirrors Inspections.jsx's "Data Sheet folder + history" structure, scoped
 // to one operation_id instead of a part's Final drawing. See Inspections.jsx
@@ -36,11 +31,9 @@ export default function OperationDetail() {
   const { partId, operationId } = useParams();
   const { user } = useAuth();
   const canEditTemplate = hasAnyRole(user, TEMPLATE_EDIT_ROLES);
-  const canDelete = hasAnyRole(user, CAN_DELETE_ROLES);
+  const canDeleteAny = hasAnyRole(user, DELETE_ANY_INSPECTION_ROLES);
   const [searchParams] = useSearchParams();
   const type = searchParams.get("type") || "in_process";
-  const canDiscardBlank =
-    canDelete || hasAnyRole(user, ["qc"]) || (hasAnyRole(user, ["operator"]) && type === "in_process");
   const typeLabel = TYPE_LABELS[type] ?? type;
   const navigate = useNavigate();
   const [part, setPart] = useState(null);
@@ -92,22 +85,18 @@ export default function OperationDetail() {
     setContextMenu({ inspectionId: inspection.id, x: e.clientX, y: e.clientY });
   };
 
-  // Blank sheets (opened, nothing recorded -- see IS_BLANK_SQL in the
-  // backend) get a visible Discard button for the wider set of roles below,
-  // since right-click isn't a thing on the shop-floor tablets.
-  const handleDiscard = async (inspection) => {
-    if (!(await confirm("Discard this empty Data Sheet? Nothing has been recorded on it."))) return;
-    try {
-      await api.deleteInspection(inspection.id);
-      load();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
+  // Open, never-signed sheets get a visible Delete/Discard button (right-click
+  // isn't a thing on the shop-floor tablets); see lib/roles.js's
+  // canDeleteInspection for who may delete which. Admin/Supervisor/QA Manager
+  // can also right-click any row, signed or not.
+  const showDeleteButton = (i) => i.status === "in_progress" && !i.signed_by_id && canDeleteInspection(user, i);
 
   const handleDelete = async (inspection) => {
     setContextMenu(null);
-    if (!(await confirm("Delete this inspection? An admin can restore it from Recently Deleted if needed."))) return;
+    const message = inspection.is_blank
+      ? "Discard this empty Data Sheet? Nothing has been recorded on it."
+      : "Delete this Data Sheet? An admin can restore it from Recently Deleted if needed.";
+    if (!(await confirm(message))) return;
     try {
       await api.deleteInspection(inspection.id);
       load();
@@ -184,7 +173,7 @@ export default function OperationDetail() {
       {error && <p className="error">{error}</p>}
 
       <h2>{typeLabel} Inspection History</h2>
-      {canDelete && <p className="muted">Right-click an inspection to delete it.</p>}
+      {canDeleteAny && <p className="muted">Right-click an inspection to delete it.</p>}
       {groupByYear(inspections).map(([year, yearInspections]) => (
         <div key={year}>
           <h3>{year}</h3>
@@ -193,7 +182,7 @@ export default function OperationDetail() {
               <li
                 key={i.id}
                 className="card card-row"
-                onContextMenu={canDelete ? (e) => handleContextMenu(e, i) : undefined}
+                onContextMenu={canDeleteAny ? (e) => handleContextMenu(e, i) : undefined}
               >
                 <Link to={`/inspections/${i.id}`}>
                   <strong>{inspectionLabel(i)}</strong>
@@ -201,9 +190,9 @@ export default function OperationDetail() {
                   <span className={`status status-${resultStatus(i)}`}>{resultLabel(resultStatus(i))}</span>
                   {!!i.is_blank && <span className="muted blank-note"> · nothing recorded</span>}
                 </Link>
-                {!!i.is_blank && canDiscardBlank && (
-                  <button type="button" className="discard-btn" onClick={() => handleDiscard(i)}>
-                    Discard
+                {showDeleteButton(i) && (
+                  <button type="button" className="discard-btn" onClick={() => handleDelete(i)}>
+                    {i.is_blank ? "Discard" : "Delete"}
                   </button>
                 )}
               </li>

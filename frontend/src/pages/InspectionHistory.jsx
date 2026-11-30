@@ -2,16 +2,16 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import { hasAnyRole } from "../lib/roles";
+import { hasAnyRole, canDeleteInspection } from "../lib/roles";
 import { useConfirm } from "../hooks/useConfirm";
 import PageNav from "../components/PageNav";
 import { resultStatus, resultLabel, formatDate, orderRefLabel } from "../lib/format";
 
-// Matches backend/src/routes/inspections.js's requireRole("admin",
-// "supervisor", "qa_manager") on DELETE /:id, and the same list in
-// Inspections.jsx/OperationDetail.jsx's own guards for it. PUT /:id/unlock
-// also lets QC reopen a sheet they signed themselves (signed_by_id), so QC
-// gets the right-click menu on those rows, with Unlock only.
+// Admin/Supervisor/QA Manager can delete or unlock any sheet. Anyone else
+// can delete an open, never-signed sheet they created (see lib/roles.js's
+// canDeleteInspection, mirroring DELETE /:id), and PUT /:id/unlock also lets
+// QC reopen a sheet they signed themselves (signed_by_id) -- the right-click
+// menu shows whichever of those actions apply to the row.
 const CAN_MANAGE_ROLES = ["admin", "supervisor", "qa_manager"];
 
 export default function InspectionHistory() {
@@ -20,6 +20,7 @@ export default function InspectionHistory() {
   const canManage = hasAnyRole(user, CAN_MANAGE_ROLES);
   const isQc = hasAnyRole(user, ["qc"]);
   const canUnlockRow = (i) => i.status !== "in_progress" && (canManage || (isQc && i.signed_by_id === user?.id));
+  const canDeleteRow = (i) => canDeleteInspection(user, i);
   const [contextMenu, setContextMenu] = useState(null); // { inspection, x, y }
   const [confirm, confirmDialog] = useConfirm();
   const [clients, setClients] = useState([]);
@@ -177,8 +178,11 @@ export default function InspectionHistory() {
       {canManage && !loading && (
         <p className="muted">Right-click an inspection to delete it, or to reopen a signed one for editing.</p>
       )}
-      {!canManage && isQc && !loading && (
-        <p className="muted">Right-click an inspection you signed to reopen it for editing.</p>
+      {!canManage && !loading && (
+        <p className="muted">
+          Right-click an open inspection you created to delete it
+          {isQc ? ", or one you signed to reopen it for editing" : ""}.
+        </p>
       )}
       {loading ? (
         <p>Loading...</p>
@@ -200,7 +204,7 @@ export default function InspectionHistory() {
             {inspections.map((i) => (
               <tr
                 key={i.id}
-                onContextMenu={canManage || canUnlockRow(i) ? (e) => handleContextMenu(e, i) : undefined}
+                onContextMenu={canDeleteRow(i) || canUnlockRow(i) ? (e) => handleContextMenu(e, i) : undefined}
               >
                 <td>{i.client_name}</td>
                 <td>{i.part_number}</td>
@@ -234,7 +238,7 @@ export default function InspectionHistory() {
           {canUnlockRow(contextMenu.inspection) && (
             <li onClick={() => handleUnlock(contextMenu.inspection)}>Unlock for editing</li>
           )}
-          {canManage && (
+          {canDeleteRow(contextMenu.inspection) && (
             <li className="context-menu-danger" onClick={() => handleDelete(contextMenu.inspection)}>
               Delete
             </li>
