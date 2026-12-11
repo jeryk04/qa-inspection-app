@@ -20,6 +20,7 @@ const { computeWithinTolerance } = require("../lib/tolerance");
 const { performedBySql, DATA_ENTRY_ACTIONS } = require("../lib/performedBy");
 const { hasRole } = require("../lib/roles");
 const { archiveInspection } = require("../lib/trash");
+const { getDrawingFiles, finalDrawingWithFileAsOf } = require("../lib/drawingFiles");
 
 // How a deleted Data Sheet is named in Recently Deleted.
 const TRASH_TYPE_LABELS = {
@@ -692,6 +693,27 @@ function getInspectionDetail(id) {
     .get(id);
   if (!inspection) return null;
 
+  // The drawing this sheet shows (drawing_files -- its "View Drawing"
+  // buttons) and the Rev it prints. Every inspection type shows the PART
+  // drawing (one per part, kept on the Final/Incoming template revisions --
+  // see GET /api/drawings/part/:partId). A Final/Incoming sheet whose own
+  // template revision has the drawing keeps exactly that one. Any other
+  // sheet -- Set-up, In-Process, Samples, or a Final on a revision with no
+  // file -- gets the part drawing as of the sheet's date (lib/
+  // drawingFiles.js), so an old signed sheet doesn't change when a newer Rev
+  // is uploaded. An operation template's own drawing (from before drawings
+  // moved to the part) is only a last resort when the part has none. A Rev
+  // typed in the sheet's header still wins over the drawing's.
+  {
+    const own = inspection.drawing_id ? db.prepare("SELECT * FROM balloon_drawings WHERE id = ?").get(inspection.drawing_id) : null;
+    let source = own?.image_path && !own.operation_id ? own : null;
+    if (!source) source = finalDrawingWithFileAsOf(inspection.part_id, inspection.date) ?? (own?.image_path ? own : null);
+    const sourceRev = source?.revision_label?.trim() || null;
+    inspection.drawing_files = source ? getDrawingFiles(source) : [];
+    inspection.template_rev = sourceRev;
+    inspection.drawing_rev = inspection.revision?.trim() || sourceRev;
+  }
+
   const measurements = db
     .prepare(
       `SELECT m.*, bp.balloon_number, bp.max_spec, bp.min_spec, bp.mean_value, bp.sort_order, bp.decimal_places,
@@ -767,37 +789,34 @@ function getInspectionDetail(id) {
   // When this Final Inspection requires an Operator In-Process Data Sheet
   // (see requires_in_process / hasQualifyingInProcess), the printed record
   // bundles those companion sheets in too, not just a "yes it exists" check
-  // -- one per required Operator operation (see requiredOperations; e.g.
-  // Bending, DT1 / Plunge, Sizing each get their own), same WO#/Job# when this one has it (else
-  // any WO# for the part, matching hasQualifyingInProcess's own fallback),
-  // preferring a signed one and the most recent if an operation has more
-  // than one. Ordered by operation name, same as OperationsList.jsx. QC's
-  // own In-Process sheets (scope in_process_qc) aren't the Operator's
+  // -- for each required Operator operation (see requiredOperations; e.g.
+  // Bending, DT1 / Plunge, Sizing), same WO#/Job# when this one has it (else
+  // any WO# for the part, matching hasQualifyingInProcess's own fallback).
+  // EVERY matching sheet is attached, not just one per operation -- an
+  // operator often fills several Data Sheets for the same operation and WO#
+  // across different days, and the Final's record needs all of them. Blank
+  // sheets (opened, nothing recorded -- IS_BLANK_SQL) are left out. Ordered
+  // by operation name (same as OperationsList.jsx), then oldest day first.
+  // QC's own In-Process sheets (scope in_process_qc) aren't the Operator's
   // check, so they're left out; a legacy sheet with no operation counts as
   // one more group.
   let linkedInProcesses = [];
   const required = requiredOperations(inspection);
   if (inspection.type === "final" && inspection.requires_in_process) {
-    const jobFilter = inspection.job_number && inspection.job_number.trim() ? "AND ip.job_number = @jobNumber" : "";
+    const jobFilter = inspection.job_number && inspection.job_number.trim() ? "AND i.job_number = @jobNumber" : "";
     const scopeFilter =
       required.length > 0
-        ? "AND ip.operation_id IN (SELECT value FROM json_each(@operationIds))"
-        : "AND (o.scope = 'in_process_operator' OR ip.operation_id IS NULL)";
+        ? "AND i.operation_id IN (SELECT value FROM json_each(@operationIds))"
+        : "AND (o.scope = 'in_process_operator' OR i.operation_id IS NULL)";
     linkedInProcesses = db
       .prepare(
-        `SELECT id FROM (
-           SELECT ip.id, o.name AS operation_name,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY ip.operation_id
-                    ORDER BY (ip.status = 'approved') DESC, ip.date DESC, ip.id DESC
-                  ) AS rn
-           FROM inspections ip
-           LEFT JOIN operations o ON o.id = ip.operation_id
-           WHERE ip.part_id = @partId AND ip.type = 'in_process' ${jobFilter}
-             ${scopeFilter}
-         )
-         WHERE rn = 1
-         ORDER BY operation_name IS NULL, operation_name`
+        `SELECT i.id
+         FROM inspections i
+         LEFT JOIN operations o ON o.id = i.operation_id
+         WHERE i.part_id = @partId AND i.type = 'in_process' ${jobFilter}
+           ${scopeFilter}
+           AND NOT ${IS_BLANK_SQL}
+         ORDER BY o.name IS NULL, o.name, i.date ASC, i.id ASC`
       )
       .all({
         partId: inspection.part_id,

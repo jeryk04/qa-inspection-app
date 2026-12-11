@@ -8,11 +8,9 @@ import { isParenthesized, toStoredNumber } from "../lib/numeric";
 import { formatMinutes } from "../lib/reminders";
 import DecimalCell from "../components/DecimalCell";
 import PageNav from "../components/PageNav";
+import TemplateReviewPanel from "../components/TemplateReviewPanel";
+import PartDrawingCard from "../components/PartDrawingCard";
 import { useConfirm } from "../hooks/useConfirm";
-
-const API_ORIGIN = (
-  import.meta.env.VITE_API_URL || `${window.location.protocol}//${window.location.hostname}:3001/api`
-).replace(/\/api$/, "");
 
 const EMPTY_SPEC = {
   balloon_number: "",
@@ -32,9 +30,6 @@ const EMPTY_SPEC = {
 // just never need this page.
 const TEMPLATE_EDIT_ROLES = ["qc", "admin", "engineer", "supervisor", "qa_manager"];
 
-function isPdf(path) {
-  return path?.toLowerCase().endsWith(".pdf");
-}
 
 // The Data Sheet Template: the fixed list of Find# columns (with their
 // Max Spec/Mean/Min Spec) tied to one drawing revision of a part. Set up
@@ -62,20 +57,8 @@ export default function DataSheetTemplate() {
   const [drawings, setDrawings] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [drawing, setDrawing] = useState(null);
-  const [file, setFile] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  // "Add another drawing" to the current revision (sheet 2, a detail
-  // drawing...) -- separate from `file` above, which uploads a whole new
-  // revision. The input is re-keyed after each add to clear it.
-  const [extraFiles, setExtraFiles] = useState([]);
-  const [addingFiles, setAddingFiles] = useState(false);
-  const [extraInputKey, setExtraInputKey] = useState(0);
-  const [removingFileId, setRemovingFileId] = useState(null);
-  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
   const errorRef = useRef(null);
-  const [revisionEdit, setRevisionEdit] = useState("");
-  const [savingRevision, setSavingRevision] = useState(false);
   // Set once here at template setup (In-Process only in practice), not on
   // each Data Sheet -- every new inspection created against this drawing
   // inherits it (see POST /api/inspections), so an operator never has to
@@ -93,6 +76,11 @@ export default function DataSheetTemplate() {
   const [reminderValue, setReminderValue] = useState("");
   const [reminderUnit, setReminderUnit] = useState("hours");
   const [savingReminder, setSavingReminder] = useState(false);
+  // Final only: automatic Quantity count from boxes -- e.g. 1 piece
+  // inspected per box, 63 pcs per box. Both blank = off.
+  const [boxPieces, setBoxPieces] = useState("");
+  const [boxSamples, setBoxSamples] = useState("");
+  const [savingBoxCount, setSavingBoxCount] = useState(false);
 
   const [specEdits, setSpecEdits] = useState({}); // pointId -> { balloon_number, max_spec, min_spec, mean_value, is_check_column }
   const [newColumns, setNewColumns] = useState([]); // [{ id: <temp negative id> }, ...] — not yet persisted
@@ -183,10 +171,11 @@ export default function DataSheetTemplate() {
       .getDrawing(selectedId)
       .then((d) => {
         setDrawing(d);
-        setRevisionEdit(d.revision_label ?? "");
         setHundredPercent(!!d.hundred_percent_inspection);
         setMachineLogMode(!!d.machine_log_mode);
         applyReminderState(d.reinspect_interval_minutes);
+        setBoxPieces(d.box_pieces_per_box != null ? String(d.box_pieces_per_box) : "");
+        setBoxSamples(d.box_samples_per_box != null ? String(d.box_samples_per_box) : "");
         setNewColumns([]);
         setColumnOrder(d.points.map((p) => p.id));
         const specState = {};
@@ -226,98 +215,6 @@ export default function DataSheetTemplate() {
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [error]);
-
-  const handleUpload = async (e) => {
-    e.preventDefault();
-    if (!file) return;
-    setUploading(true);
-    setError(null);
-    const formData = new FormData();
-    if (operationId) {
-      formData.append("operation_id", operationId);
-    } else {
-      formData.append("part_id", partId);
-    }
-    formData.append("image", file);
-    try {
-      const created = await api.uploadDrawing(formData);
-      setFile(null);
-      await loadList();
-      setSelectedId(created.id);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const handleDelete = async (id) => {
-    if (!(await confirm("Delete this drawing revision? This can't be undone."))) return;
-    setDeleting(true);
-    setError(null);
-    try {
-      await api.deleteDrawing(id);
-      setSelectedId(null);
-      await loadList();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  // One request per file, in the order picked, so they keep that order.
-  const handleAddFiles = async (e) => {
-    e.preventDefault();
-    if (extraFiles.length === 0) return;
-    setAddingFiles(true);
-    setError(null);
-    try {
-      let updated = drawing;
-      for (const f of extraFiles) {
-        const formData = new FormData();
-        formData.append("image", f);
-        updated = await api.addDrawingFile(drawing.id, formData);
-      }
-      setDrawing((prev) => ({ ...prev, image_path: updated.image_path, files: updated.files }));
-      setExtraFiles([]);
-      setExtraInputKey((k) => k + 1);
-      await loadList();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setAddingFiles(false);
-    }
-  };
-
-  const handleRemoveFile = async (fileId, label) => {
-    if (!(await confirm(`Remove ${label} from this revision?`))) return;
-    setRemovingFileId(fileId);
-    setError(null);
-    try {
-      const updated = await api.deleteDrawingFile(drawing.id, fileId);
-      setDrawing((prev) => ({ ...prev, image_path: updated.image_path, files: updated.files }));
-      await loadList();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setRemovingFileId(null);
-    }
-  };
-
-  const handleSaveRevision = async () => {
-    setSavingRevision(true);
-    setError(null);
-    try {
-      const updated = await api.updateDrawing(drawing.id, { revision_label: revisionEdit });
-      setDrawing(updated);
-      await loadList();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setSavingRevision(false);
-    }
-  };
 
   const handleToggleHundredPercent = async (checked) => {
     setHundredPercent(checked); // optimistic -- it's just a checkbox
@@ -380,6 +277,39 @@ export default function DataSheetTemplate() {
       setError(e.message);
     } finally {
       setSavingReminder(false);
+    }
+  };
+
+  // Pass turnOff to clear both values (setting off).
+  const handleSaveBoxCount = async (turnOff = false) => {
+    const pieces = turnOff ? "" : String(boxPieces).trim();
+    const samples = turnOff ? "" : String(boxSamples).trim();
+    if (!turnOff) {
+      const p = Number(pieces);
+      const s = Number(samples);
+      if (!Number.isInteger(p) || p < 1 || !Number.isInteger(s) || s < 1) {
+        setError("Enter whole numbers for both: pieces inspected per box and pieces in each box (e.g. 1 and 63).");
+        return;
+      }
+      if (s > p) {
+        setError("Pieces inspected per box can't be more than the pieces in each box.");
+        return;
+      }
+    }
+    setSavingBoxCount(true);
+    setError(null);
+    try {
+      const updated = await api.updateDrawing(drawing.id, {
+        box_pieces_per_box: pieces === "" ? null : Number(pieces),
+        box_samples_per_box: samples === "" ? null : Number(samples),
+      });
+      setDrawing(updated);
+      setBoxPieces(updated.box_pieces_per_box != null ? String(updated.box_pieces_per_box) : "");
+      setBoxSamples(updated.box_samples_per_box != null ? String(updated.box_samples_per_box) : "");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSavingBoxCount(false);
     }
   };
 
@@ -598,40 +528,16 @@ export default function DataSheetTemplate() {
         <>
       {error && <p className="error" ref={errorRef}>{error}</p>}
 
+      {drawing && <TemplateReviewPanel drawingId={drawing.id} refreshKey={drawing} />}
+
+      {/* The drawing is one per part, uploaded only on the part's page
+          (PartSetup.jsx) -- shown here read-only. */}
+      <PartDrawingCard partId={partId} setupHref={`/parts/${partId}/setup${type === "incoming" ? "?supplier=1" : ""}`} />
+
+      {drawing && (type === "in_process" || type === "final") && (
       <section className="card template-section">
-        <h2>Drawing</h2>
-        <p className="muted">
-          Set up once per drawing revision. Every inspection for this part reuses these Find# columns automatically.
-        </p>
-
-        <form className="inline-form" onSubmit={handleUpload}>
-          <input
-            type="file"
-            accept="image/*,application/pdf"
-            onChange={(e) => setFile(e.target.files[0])}
-          />
-          <button type="submit" disabled={uploading}>
-            {drawings.length === 0 ? "Upload drawing" : "Upload new revision"}
-          </button>
-        </form>
-
-        {drawing && (
+        <h2>Settings</h2>
           <>
-            <div className="inline-form">
-              <label>
-                Revision (as printed on the drawing):{" "}
-                <input
-                  className="spec-input"
-                  value={revisionEdit}
-                  onChange={(e) => setRevisionEdit(e.target.value)}
-                  placeholder="e.g. B"
-                />
-              </label>
-              <button type="button" onClick={handleSaveRevision} disabled={savingRevision}>
-                Save revision
-              </button>
-            </div>
-
             {type === "in_process" && (
               <label className="inline-form hundred-percent-toggle">
                 <input
@@ -704,71 +610,62 @@ export default function DataSheetTemplate() {
               </div>
             )}
 
-            {drawing.image_path ? (
-              <>
-                <div className="actions-row drawing-files">
-                  {(drawing.files || [{ id: "primary", file_path: drawing.image_path }]).map((f, i, all) => {
-                    const label = all.length > 1 ? `Drawing ${i + 1}` : "Drawing";
-                    return (
-                      <span key={f.id} className="drawing-file">
-                        <button
-                          type="button"
-                          title={f.original_name || undefined}
-                          onClick={() => window.open(`${API_ORIGIN}${f.file_path}`, "_blank", "noopener,noreferrer")}
-                        >
-                          View {label} {isPdf(f.file_path) ? "(PDF)" : ""}
-                        </button>
-                        {all.length > 1 && (
-                          <button
-                            type="button"
-                            className="secondary-btn drawing-file-remove"
-                            title={`Remove ${label}`}
-                            aria-label={`Remove ${label}`}
-                            disabled={removingFileId !== null}
-                            onClick={() => handleRemoveFile(f.id, label)}
-                          >
-                            ✕
-                          </button>
-                        )}
-                      </span>
-                    );
-                  })}
-                  <button onClick={() => handleDelete(drawing.id)} disabled={deleting} className="reject">
-                    Delete this revision
-                  </button>
-                </div>
-                <form className="inline-form" onSubmit={handleAddFiles}>
+            {type === "final" && (
+              <div className="inline-form reinspect-reminder box-count">
+                <label>
+                  Automatic quantity count: inspect{" "}
                   <input
-                    key={extraInputKey}
-                    type="file"
-                    multiple
-                    accept="image/*,application/pdf"
-                    onChange={(e) => setExtraFiles(Array.from(e.target.files))}
+                    className="spec-input"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={boxSamples}
+                    onChange={(e) => setBoxSamples(e.target.value)}
+                    placeholder="1"
+                    aria-label="Pieces inspected per box"
                   />
-                  <button type="submit" className="secondary-btn" disabled={addingFiles || extraFiles.length === 0}>
-                    {addingFiles ? "Adding…" : `Add drawing${extraFiles.length > 1 ? "s" : ""} to this revision`}
+                </label>
+                <label>
+                  pc(s) per box, each box{" "}
+                  <input
+                    className="spec-input"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={boxPieces}
+                    onChange={(e) => setBoxPieces(e.target.value)}
+                    placeholder="63"
+                    aria-label="Pieces in each box"
+                  />{" "}
+                  pcs
+                </label>
+                <button type="button" onClick={() => handleSaveBoxCount()} disabled={savingBoxCount}>
+                  Save box count
+                </button>
+                {drawing.box_pieces_per_box && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveBoxCount(true)}
+                    disabled={savingBoxCount}
+                    className="secondary-btn"
+                  >
+                    Turn off
                   </button>
-                </form>
-                <p className="muted">
-                  For a drawing that comes as more than one file (sheet 2, a detail drawing…) — adds it to this same
-                  Rev without starting a new revision.
-                </p>
-              </>
-            ) : drawing.part_drawing_files?.length ? (
-              <p className="muted">
-                No drawing uploaded for this operation — its Data Sheets show the part's Final drawing
-                {drawing.part_drawing_rev ? ` (Rev ${drawing.part_drawing_rev})` : ""} instead. Upload one with the
-                form above only if this operation needs a different drawing.
-              </p>
-            ) : (
-              <p className="muted">
-                No drawing image uploaded yet for this revision — you can still set up Find# columns below, and
-                upload an image any time using the form above.
-              </p>
+                )}
+                <span className="muted reinspect-reminder-hint">
+                  {drawing.box_pieces_per_box
+                    ? `On — every ${drawing.box_samples_per_box} sample row(s) with readings = 1 box of ${drawing.box_pieces_per_box} pcs. `
+                    : "Off. "}
+                  On Final Data Sheets, Quantity fills in automatically from the sample rows that have readings; a
+                  leftover partial box counts as a full box. The inspector can still type over it (e.g. a short last
+                  box).
+                </span>
+              </div>
             )}
+
           </>
-        )}
       </section>
+      )}
 
       {drawing && (
         <section className="card template-section">

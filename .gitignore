@@ -8,6 +8,7 @@ backend/data.db-shm
 backend/data.db-journal
 backend/*.bak
 backend/*.bak-*
+backend/data.backup-*.db
 backend/backups/
 backend/uploads/*
 !backend/uploads/.gitkeep

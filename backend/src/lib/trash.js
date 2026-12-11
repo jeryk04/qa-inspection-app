@@ -89,9 +89,9 @@ function restoreOperation(db, snapshot) {
   const insertDrawing = db.prepare(`
     INSERT INTO balloon_drawings
       (id, part_id, image_path, version, revision_label, operation_id, hundred_percent_inspection, machine_log_mode,
-       reinspect_interval_minutes, created_at)
+       reinspect_interval_minutes, box_pieces_per_box, box_samples_per_box, created_at)
     VALUES (@id, @part_id, @image_path, @version, @revision_label, @operation_id, @hundred_percent_inspection, @machine_log_mode,
-       @reinspect_interval_minutes, @created_at)
+       @reinspect_interval_minutes, @box_pieces_per_box, @box_samples_per_box, @created_at)
   `);
   // machine_log_mode didn't exist when some older snapshots were captured --
   // same fallback as is_check_column above: a pre-migration drawing was
@@ -102,6 +102,8 @@ function restoreOperation(db, snapshot) {
       ...d,
       machine_log_mode: d.machine_log_mode ?? 0,
       reinspect_interval_minutes: d.reinspect_interval_minutes ?? null,
+      box_pieces_per_box: d.box_pieces_per_box ?? null,
+      box_samples_per_box: d.box_samples_per_box ?? null,
     })
   );
 

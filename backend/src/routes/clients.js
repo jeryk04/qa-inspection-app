@@ -3,6 +3,7 @@ const db = require("../db");
 const attachRole = require("../middleware/attachRole");
 const requireRole = require("../middleware/requireRole");
 const { isAssignedToClient, isCustomerRestricted } = require("../lib/operatorAccess");
+const { INCOMING_CATEGORIES } = require("../lib/incomingCategories");
 
 const router = express.Router();
 
@@ -34,14 +35,40 @@ router.get("/:id", attachRole, (req, res) => {
   res.json(client);
 });
 
-// POST /api/clients -- catalog maintenance, only ever submitted from the
-// Browse Customers screen now (see frontend Clients.jsx's isBrowseMode);
-// this is still the real enforcement, that's just UI.
+// POST /api/clients -- catalog maintenance, submitted from the Browse
+// Customers screen (see frontend Clients.jsx's isBrowseMode) and, with an
+// `incoming_category`, from an Incoming Inspection folder list's "Add
+// supplier" (IncomingFolders.jsx); this is still the real enforcement,
+// that's just UI.
 router.post("/", attachRole, requireRole("qc", "admin", "engineer", "supervisor", "qa_manager"), (req, res) => {
-  const { name } = req.body;
+  const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+  const incomingCategory = req.body.incoming_category ?? null;
   if (!name) return res.status(400).json({ error: "name is required" });
+  if (incomingCategory !== null && !INCOMING_CATEGORIES.includes(incomingCategory)) {
+    return res.status(400).json({ error: "Invalid incoming_category" });
+  }
 
-  const result = db.prepare("INSERT INTO clients (name) VALUES (?)").run(name);
+  if (incomingCategory) {
+    // A supplier that's also an existing customer (e.g. Siemens) is filed
+    // under that same client record rather than a duplicate -- see the
+    // "double duty" note in frontend lib/incoming.js.
+    const existing = db
+      .prepare("SELECT * FROM clients WHERE lower(trim(name)) = lower(?) ORDER BY id LIMIT 1")
+      .get(name);
+    if (existing) {
+      if (existing.incoming_category) {
+        return res.status(409).json({
+          error: `"${existing.name}" is already in Incoming Inspection (${existing.incoming_category}).`,
+        });
+      }
+      db.prepare("UPDATE clients SET incoming_category = ? WHERE id = ?").run(incomingCategory, existing.id);
+      return res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(existing.id));
+    }
+  }
+
+  const result = db
+    .prepare("INSERT INTO clients (name, incoming_category) VALUES (?, ?)")
+    .run(name, incomingCategory);
 
   const client = db.prepare("SELECT * FROM clients WHERE id = ?").get(result.lastInsertRowid);
   res.status(201).json(client);

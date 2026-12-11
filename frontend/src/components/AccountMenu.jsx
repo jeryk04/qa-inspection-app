@@ -64,6 +64,10 @@ function initialsFor(fullName) {
 export default function AccountMenu({ user, viewAs, onSelectView, onLogout }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
+  const panelRef = useRef(null);
+  // Exact room left below where the panel opens -- the header stacks into
+  // several rows on a phone, so a fixed CSS offset can still cut off Log out.
+  const [panelMaxHeight, setPanelMaxHeight] = useState(null);
   // Operators only ever do In-Process, reached from their own Home cards --
   // Customers/History/WO# Lookup are QC-oriented company-wide pickers that
   // would just dead-end them, same reasoning App.jsx used when these lived
@@ -88,11 +92,25 @@ export default function AccountMenu({ user, viewAs, onSelectView, onLogout }) {
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const fit = () => {
+      const top = panelRef.current?.getBoundingClientRect().top;
+      if (top != null) setPanelMaxHeight(Math.max(160, window.innerHeight - top - 12));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [open]);
+
   const initials = initialsFor(user.full_name);
   const isAdmin = user.role === "admin";
   // Matches Home.jsx: the QC home (and its "View as" toggle) goes by main role.
   const isQc = !isAdmin && effectiveRole === "qc";
   const isQaManager = hasAnyRole(user, ["qa_manager"]);
+  // Template Review: Admins find it under Admin; a Supervisor (assigned
+  // customers only) under Management.
+  const isSupervisor = hasAnyRole(user, ["supervisor"]);
 
   const selectView = (role) => {
     setOpen(false);
@@ -125,7 +143,11 @@ export default function AccountMenu({ user, viewAs, onSelectView, onLogout }) {
       </button>
 
       {open && (
-        <div className="account-menu-panel">
+        <div
+          className="account-menu-panel"
+          ref={panelRef}
+          style={panelMaxHeight ? { maxHeight: panelMaxHeight } : undefined}
+        >
           <div className="account-menu-header">
             <span className="account-avatar account-avatar-lg">{initials}</span>
             <div>
@@ -152,18 +174,28 @@ export default function AccountMenu({ user, viewAs, onSelectView, onLogout }) {
             </div>
           )}
 
-          {(isAdmin || isQaManager) && (
+          {(isAdmin || isQaManager || isSupervisor) && (
             <div className="account-menu-section">
               <div className="account-menu-section-label">Management</div>
-              <Link to="/team-performance" className="account-menu-item" onClick={() => setOpen(false)}>
-                Inspector Performance
-              </Link>
+              {(isAdmin || isQaManager) && (
+                <Link to="/team-performance" className="account-menu-item" onClick={() => setOpen(false)}>
+                  Inspector Performance
+                </Link>
+              )}
+              {!isAdmin && isSupervisor && (
+                <Link to="/template-review" className="account-menu-item" onClick={() => setOpen(false)}>
+                  Template Review
+                </Link>
+              )}
             </div>
           )}
 
           {isAdmin && (
             <div className="account-menu-section">
               <div className="account-menu-section-label">Admin</div>
+              <Link to="/template-review" className="account-menu-item" onClick={() => setOpen(false)}>
+                Template Review
+              </Link>
               <Link to="/admin/trash" className="account-menu-item" onClick={() => setOpen(false)}>
                 Recently Deleted
               </Link>

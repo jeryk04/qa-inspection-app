@@ -6,6 +6,7 @@ const attachRole = require("../middleware/attachRole");
 const requireRole = require("../middleware/requireRole");
 const { recordAudit } = require("../lib/audit");
 const { recomputePointTolerance } = require("../lib/tolerance");
+const { getDrawingFiles, latestFinalDrawingWithFile } = require("../lib/drawingFiles");
 
 const router = express.Router();
 
@@ -46,52 +47,45 @@ router.get("/", (req, res) => {
   res.json(drawings);
 });
 
-// Every drawing file on one revision, in display order: image_path first
-// (id "primary"), then the extra files from balloon_drawing_files.
-function getDrawingFiles(drawing) {
-  const extras = db
-    .prepare("SELECT id, file_path, original_name FROM balloon_drawing_files WHERE drawing_id = ? ORDER BY sort_order, id")
-    .all(drawing.id);
-  return [
-    ...(drawing.image_path ? [{ id: "primary", file_path: drawing.image_path, original_name: null }] : []),
-    ...extras,
-  ];
-}
-
-// The part's latest Final Inspection revision that actually has a drawing
-// file. The part drawing is normally uploaded once, on Final, so an
-// operation template (Set-up, In-Process, Samples) with no file of its own
-// borrows these -- see getDrawingDetail below.
-const getLatestFinalDrawingWithFile = db.prepare(
-  `SELECT * FROM balloon_drawings
-   WHERE part_id = ? AND operation_id IS NULL AND image_path IS NOT NULL AND image_path <> ''
-   ORDER BY version DESC LIMIT 1`
-);
-
 // The full drawing shape every read/write route returns: the row plus its
 // active points (retired ones are only shown on the past inspections that
-// used them, see getInspectionDetail) and its drawing files. An operation
-// template revision with no drawing file of its own also gets
-// part_drawing_files (+ part_drawing_rev): the part's Final drawing, for its
-// Data Sheets to show instead. Kept separate from `files` so the template
-// editor never treats the Final's files as this revision's own (e.g. offers
-// to delete them).
+// used them, see getInspectionDetail) and its drawing files.
 function getDrawingDetail(id) {
   const drawing = db.prepare("SELECT * FROM balloon_drawings WHERE id = ?").get(id);
   if (!drawing) return null;
   const points = db
     .prepare("SELECT * FROM balloon_points WHERE drawing_id = ? AND retired_at IS NULL ORDER BY sort_order")
     .all(id);
-  const detail = { ...drawing, points, files: getDrawingFiles(drawing) };
-  if (drawing.operation_id && detail.files.length === 0) {
-    const finalDrawing = getLatestFinalDrawingWithFile.get(drawing.part_id);
-    if (finalDrawing) {
-      detail.part_drawing_files = getDrawingFiles(finalDrawing);
-      detail.part_drawing_rev = finalDrawing.revision_label || null;
-    }
-  }
-  return detail;
+  return { ...drawing, points, files: getDrawingFiles(drawing) };
 }
+
+// The part drawing: ONE drawing per part, shown on every inspection type's
+// Data Sheets (Final, Incoming, Set-up, In-Process, Samples). It's managed
+// only from the part's setup page (Browse Customers/Suppliers > part, see
+// frontend PartSetup.jsx) and stored on the part's Final/Incoming template
+// revisions (operation_id IS NULL) -- where every drawing already lived --
+// so a new drawing Rev is a new Final template revision, and a Final sheet
+// keeps the revision (drawing + Find# columns) it was created against.
+// Operation templates no longer take drawing files of their own.
+function getPartDrawing(partId) {
+  const drawing = latestFinalDrawingWithFile(partId);
+  if (!drawing) return null;
+  return {
+    id: drawing.id,
+    version: drawing.version,
+    revision_label: drawing.revision_label?.trim() || null,
+    created_at: drawing.created_at,
+    files: getDrawingFiles(drawing),
+  };
+}
+
+// GET /api/drawings/part/:partId  -- the part drawing (null = none yet).
+router.get("/part/:partId", (req, res) => {
+  if (!db.prepare("SELECT 1 FROM parts WHERE id = ?").get(req.params.partId)) {
+    return res.status(404).json({ error: "Part not found" });
+  }
+  res.json({ drawing: getPartDrawing(req.params.partId) });
+});
 
 // GET /api/drawings/:id
 router.get("/:id", (req, res) => {
@@ -194,6 +188,7 @@ router.post("/", attachRole, requireRole("qc", "admin", "engineer", "supervisor"
   if (operation_id) {
     const operation = db.prepare("SELECT part_id FROM operations WHERE id = ?").get(operation_id);
     if (!operation) return res.status(404).json({ error: "Operation not found" });
+    if (req.file) return res.status(400).json({ error: PART_DRAWING_ONLY });
     part_id = operation.part_id;
   } else if (!part_id) {
     return res.status(400).json({ error: "part_id is required (or operation_id)" });
@@ -201,27 +196,89 @@ router.post("/", attachRole, requireRole("qc", "admin", "engineer", "supervisor"
     return res.status(404).json({ error: "Part not found" });
   }
 
-  const priorDrawing = operation_id
-    ? getPriorOperationDrawing.get(operation_id)
-    : getPriorFinalDrawing.get(part_id);
+  const newId = createRevision({
+    partId: part_id,
+    operationId: operation_id || null,
+    imagePath: req.file ? `/uploads/${req.file.filename}` : null,
+    revisionLabel: revision_label,
+    version,
+  });
+  res.status(201).json(db.prepare("SELECT * FROM balloon_drawings WHERE id = ?").get(newId));
+});
 
+const PART_DRAWING_ONLY =
+  "Drawings are attached to the part, not to an operation's template -- upload it on the part's setup page (Customers > part).";
+
+// POST /api/drawings/part/:partId  (multipart/form-data: image required,
+// revision_label optional) -- uploads the part drawing as a new Rev. If the
+// part's current Final/Incoming template revision has no drawing yet (e.g.
+// it was only used to set up Find# columns), the file goes on that revision
+// instead of starting another one.
+router.post(
+  "/part/:partId",
+  attachRole,
+  requireRole("qc", "admin", "engineer", "supervisor", "qa_manager"),
+  upload.single("image"),
+  (req, res) => {
+    const partId = Number(req.params.partId);
+    if (!db.prepare("SELECT 1 FROM parts WHERE id = ?").get(partId)) {
+      return res.status(404).json({ error: "Part not found" });
+    }
+    if (!req.file) return res.status(400).json({ error: "A drawing file is required." });
+    const imagePath = `/uploads/${req.file.filename}`;
+    const revisionLabel = typeof req.body.revision_label === "string" ? req.body.revision_label.trim() || null : null;
+
+    const current = getPriorFinalDrawing.get(partId);
+    let drawingId;
+    if (current && !current.image_path) {
+      db.prepare("UPDATE balloon_drawings SET image_path = ?, revision_label = COALESCE(?, revision_label) WHERE id = ?").run(
+        imagePath,
+        revisionLabel,
+        current.id
+      );
+      drawingId = current.id;
+    } else {
+      drawingId = createRevision({ partId, operationId: null, imagePath, revisionLabel });
+    }
+    recordAudit("template", drawingId, "part_drawing_uploaded", req.user.id, {
+      revision: revisionLabel,
+      file: req.file.originalname,
+    });
+    res.status(201).json({ drawing: getPartDrawing(partId) });
+  }
+);
+
+// A new template revision in the part's Final bucket (operationId null) or
+// one operation's bucket -- see POST / above for the copy-forward rules.
+function createRevision({ partId, operationId, imagePath, revisionLabel, version }) {
+  const priorDrawing = operationId ? getPriorOperationDrawing.get(operationId) : getPriorFinalDrawing.get(partId);
   const nextVersion = version || (priorDrawing ? priorDrawing.version + 1 : 1);
-  const imagePath = req.file ? `/uploads/${req.file.filename}` : null;
 
   const tx = db.transaction(() => {
     const result = insertDrawing.run(
-      part_id,
+      partId,
       imagePath,
       nextVersion,
-      revision_label?.trim() || null,
-      operation_id || null
+      (typeof revisionLabel === "string" ? revisionLabel.trim() : revisionLabel) || null,
+      operationId || null
     );
     const newDrawingId = result.lastInsertRowid;
 
     if (priorDrawing) {
-      // A new revision of the same operation keeps its reminder schedule.
+      // A new revision (e.g. a new drawing Rev) keeps the template's review:
+      // its Find# columns are copied unchanged, so the stored fingerprint
+      // still matches, and any later edit flags it "Changed since review".
       db.prepare(
-        "UPDATE balloon_drawings SET reinspect_interval_minutes = (SELECT reinspect_interval_minutes FROM balloon_drawings WHERE id = ?) WHERE id = ?"
+        `INSERT INTO template_reviews (drawing_id, status, notes, content_fingerprint, reviewed_by, reviewed_at)
+         SELECT ?, status, notes, content_fingerprint, reviewed_by, reviewed_at
+         FROM template_reviews WHERE drawing_id = ?`
+      ).run(newDrawingId, priorDrawing.id);
+      // A new revision keeps its reminder schedule and box count setup.
+      db.prepare(
+        `UPDATE balloon_drawings SET
+           (reinspect_interval_minutes, box_pieces_per_box, box_samples_per_box) =
+           (SELECT reinspect_interval_minutes, box_pieces_per_box, box_samples_per_box FROM balloon_drawings WHERE id = ?)
+         WHERE id = ?`
       ).run(priorDrawing.id, newDrawingId);
       for (const p of getPointsForDrawing.all(priorDrawing.id)) {
         insertPoint.run({
@@ -241,15 +298,21 @@ router.post("/", attachRole, requireRole("qc", "admin", "engineer", "supervisor"
     return newDrawingId;
   });
 
-  const drawing = db.prepare("SELECT * FROM balloon_drawings WHERE id = ?").get(tx());
-  res.status(201).json(drawing);
-});
+  return tx();
+}
 
 // PUT /api/drawings/:id  (edit the free-text revision label printed on the
 // drawing's title block -- independent from the auto-incrementing version
 // number used for "latest" ordering)
 router.put("/:id", attachRole, requireRole("qc", "admin", "engineer", "supervisor", "qa_manager"), (req, res) => {
-  const { revision_label, hundred_percent_inspection, machine_log_mode, reinspect_interval_minutes } = req.body;
+  const {
+    revision_label,
+    hundred_percent_inspection,
+    machine_log_mode,
+    reinspect_interval_minutes,
+    box_pieces_per_box,
+    box_samples_per_box,
+  } = req.body;
   // Built field-by-field (not a blanket COALESCE) since revision_label's own
   // "clear it" gesture is an empty string -- which needs to actually write
   // null, not fall through to "leave it alone" the way an omitted field does.
@@ -276,6 +339,24 @@ router.put("/:id", attachRole, requireRole("qc", "admin", "engineer", "superviso
     }
     setClauses.push("reinspect_interval_minutes = ?");
     params.push(off ? null : minutes);
+  }
+  // Final's automatic Quantity count: both set together, or both cleared
+  // (null/"") to turn it off.
+  if (box_pieces_per_box !== undefined || box_samples_per_box !== undefined) {
+    const isOff = (v) => v === null || v === undefined || v === "";
+    const off = isOff(box_pieces_per_box) && isOff(box_samples_per_box);
+    const pieces = Number(box_pieces_per_box);
+    const samples = Number(box_samples_per_box);
+    if (!off) {
+      if (!Number.isInteger(pieces) || pieces < 1 || !Number.isInteger(samples) || samples < 1) {
+        return res.status(400).json({ error: "Pieces per box and pieces inspected per box must both be whole numbers of 1 or more." });
+      }
+      if (samples > pieces) {
+        return res.status(400).json({ error: "Pieces inspected per box can't be more than the pieces in each box." });
+      }
+    }
+    setClauses.push("box_pieces_per_box = ?", "box_samples_per_box = ?");
+    params.push(off ? null : pieces, off ? null : samples);
   }
   if (setClauses.length > 0) {
     params.push(req.params.id);
@@ -307,6 +388,7 @@ router.put("/:id", attachRole, requireRole("qc", "admin", "engineer", "superviso
 router.post("/:id/files", attachRole, requireRole("qc", "admin", "engineer", "supervisor", "qa_manager"), upload.single("image"), (req, res) => {
   const drawing = db.prepare("SELECT * FROM balloon_drawings WHERE id = ?").get(req.params.id);
   if (!drawing) return res.status(404).json({ error: "Drawing not found" });
+  if (drawing.operation_id) return res.status(400).json({ error: PART_DRAWING_ONLY });
   if (!req.file) return res.status(400).json({ error: "A drawing file is required." });
 
   const filePath = `/uploads/${req.file.filename}`;

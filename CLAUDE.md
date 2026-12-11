@@ -86,7 +86,15 @@ single value per point.
   exactly the kind of device you don't want wide open.)
 - `clients` — the company's clients
 - `parts` — parts, each associated with a client
-- `balloon_drawings` — the technical drawing image for a part
+- `balloon_drawings` — a Data Sheet Template revision (Final/Incoming:
+  `operation_id IS NULL`; or one operation's). The drawing file is **one
+  per part**, shown on every inspection type's Data Sheets: it's stored only
+  on the Final/Incoming revisions (`image_path` + `balloon_drawing_files`),
+  uploaded only from the part's setup page (`PartSetup.jsx` →
+  `PartDrawingCard.jsx`, `POST /api/drawings/part/:partId`), and operation
+  templates refuse drawing files. Each sheet shows the part drawing as of
+  its date (`backend/src/lib/drawingFiles.js`, `getInspectionDetail`'s
+  `drawing_files`/`drawing_rev`)
 - `balloon_points` — each numbered "Find #" on the drawing, with
   `max_spec` / `min_spec` / `mean_value` (matches the Max Spec / Min
   Spec / MEAN rows on the paper sheet)

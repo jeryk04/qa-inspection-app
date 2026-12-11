@@ -106,6 +106,16 @@ export const api = {
   getOperationDrawings: (operationId) => request(`/drawings?operation_id=${operationId}`),
   getDrawing: (id) => request(`/drawings/${id}`),
   getDrawingAnalytics: (id) => request(`/drawings/${id}/analytics`),
+  // The part drawing -- one per part, on every inspection type's Data Sheets
+  getPartDrawing: (partId) => request(`/drawings/part/${partId}`),
+  uploadPartDrawing: (partId, formData) => request(`/drawings/part/${partId}`, { method: "POST", body: formData }),
+
+  // Template Review (Admin / assigned Supervisor)
+  getTemplateReviews: (view) => request(`/template-reviews?view=${view === "suppliers" ? "suppliers" : "customers"}`),
+  getTemplateReview: (drawingId) => request(`/template-reviews/drawing/${drawingId}`),
+  setTemplateReview: (drawingId, status, notes) =>
+    request(`/template-reviews/drawing/${drawingId}`, { method: "PUT", body: JSON.stringify({ status, notes }) }),
+  clearTemplateReview: (drawingId) => request(`/template-reviews/drawing/${drawingId}`, { method: "DELETE" }),
   uploadDrawing: (formData) => request("/drawings", { method: "POST", body: formData }),
   updateDrawing: (id, data) => request(`/drawings/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteDrawing: (id) => request(`/drawings/${id}`, { method: "DELETE" }),

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import PageNav from "../components/PageNav";
+import PartDrawingCard from "../components/PartDrawingCard";
 import { SETUP_TYPES, SUPPLIER_SETUP_TYPES, operationsListHref, setupState } from "../lib/partSetup";
 
 const STATE_LABELS = { ready: "Set up", partial: "Partly set up", none: "Not set up" };
@@ -16,18 +17,11 @@ function TemplatePill({ item }) {
   );
 }
 
-function DrawingPill({ item }) {
-  return item.drawing ? (
-    <span className="setup-pill setup-pill-ok">✓ Drawing{item.revision ? ` · Rev ${item.revision}` : ""}</span>
-  ) : (
-    <span className="setup-pill setup-pill-missing">✗ No drawing</span>
-  );
-}
-
-// Browse Customers' landing page for one part: every inspection type's Data
-// Sheet Template and drawing at a glance (Final/Incoming share one; Set-up,
-// both In-Process lists and Samples have one per operation), each with a
-// link straight to where it's set up.
+// Browse Customers' landing page for one part: the part drawing (the only
+// place it's uploaded -- every inspection type's Data Sheets show it), then
+// every inspection type's Data Sheet Template at a glance (Final/Incoming
+// share one; Set-up, both In-Process lists and Samples have one per
+// operation), each with a link straight to where it's set up.
 export default function PartSetup() {
   const { partId } = useParams();
   const [searchParams] = useSearchParams();
@@ -66,9 +60,11 @@ export default function PartSetup() {
       <h1>{part.part_number}</h1>
       {part.description && <p className="muted part-setup-description">{part.description}</p>}
       <p className="muted part-setup-intro">
-        Data Sheet Templates and drawings for each inspection type. A template is set up once it has Find#
-        columns; the drawing is the file uploaded on that template.
+        The part drawing and the Data Sheet Template for each inspection type. A template is set up once it has
+        Find# columns.
       </p>
+
+      <PartDrawingCard partId={part.id} editable />
 
       {types.map((t) => {
         const state = setupState(status, t.key);
@@ -95,7 +91,6 @@ export default function PartSetup() {
               <div className="part-setup-row">
                 <span className="part-setup-row-name">Data Sheet Template</span>
                 <TemplatePill item={status.final} />
-                <DrawingPill item={status.final} />
                 <Link to={`/parts/${part.id}/template`} className="part-setup-row-link">
                   {status.final.template ? "Edit template" : "Set up template"}
                 </Link>
@@ -107,7 +102,6 @@ export default function PartSetup() {
                 <div key={op.id} className="part-setup-row">
                   <span className="part-setup-row-name">{op.name}</span>
                   <TemplatePill item={op} />
-                  <DrawingPill item={op} />
                   <Link
                     to={`/parts/${part.id}/template?operation_id=${op.id}&type=${t.type}`}
                     className="part-setup-row-link"

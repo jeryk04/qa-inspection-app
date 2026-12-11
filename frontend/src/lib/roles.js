@@ -12,6 +12,18 @@ export function hasAnyRole(user, allowed) {
   return rolesOf(user).some((r) => allowed.includes(r));
 }
 
+// hasAnyRole, except an Admin previewing another role ("Switch view",
+// AuthContext's viewAs) gets that role's screen.
+export function viewHasAnyRole(user, viewAs, allowed) {
+  if (user?.role === "admin" && viewAs) return allowed.includes(viewAs);
+  return hasAnyRole(user, allowed);
+}
+
+// Mirror backend/src/routes/drawings.js: who can upload the part drawing /
+// edit its Rev, and who can remove one of its files.
+export const PART_DRAWING_EDIT_ROLES = ["admin", "qc", "engineer", "supervisor", "qa_manager"];
+export const PART_DRAWING_REMOVE_ROLES = ["admin", "qc", "supervisor", "qa_manager"];
+
 // Mirrors backend/src/routes/inspections.js's DELETE /:id: Admin, Supervisor
 // and QA Manager can delete any Data Sheet; anyone else only one they
 // created that's still open and has never been signed (`inspection` is a row

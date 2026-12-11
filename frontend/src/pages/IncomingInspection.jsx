@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import PageNav from "../components/PageNav";
-import { INCOMING_MATERIAL_CLIENT_NAME } from "../lib/incoming";
 
 // The Home.jsx entry point for Incoming Inspection: 3 categories, matching
 // the 3 real source folders (see lib/incoming.js). Incoming Material has
@@ -17,7 +16,7 @@ export default function IncomingInspection() {
     api.getClients().then(setClients).catch((e) => setError(e.message));
   }, []);
 
-  const materialClient = clients.find((c) => c.name === INCOMING_MATERIAL_CLIENT_NAME);
+  const materialClient = clients.find((c) => c.incoming_category === "material");
 
   return (
     <div className="page">

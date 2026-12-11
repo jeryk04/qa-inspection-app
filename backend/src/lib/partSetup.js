@@ -1,12 +1,13 @@
 const db = require("../db");
 
 // Setup status per part for Browse Customers: for each inspection type,
-// whether its Data Sheet Template is set up and whether a drawing file is
-// attached. "Set up" means the template's current revision (the latest
-// drawing version in that bucket -- what a new Data Sheet is created
-// against) has at least one active Find# column; "drawing attached" means
-// that revision has an uploaded image/PDF (image_path), since a revision can
-// exist purely to hold Find# columns (see schema.sql's balloon_drawings).
+// whether its Data Sheet Template is set up, plus the part drawing. "Set up"
+// means the template's current revision (the latest drawing version in that
+// bucket -- what a new Data Sheet is created against) has at least one
+// active Find# column. The drawing is one per part, shared by every
+// inspection type (status.part_drawing, also copied onto each entry's
+// drawing/revision/image_path): the newest Final/Incoming revision with an
+// uploaded image/PDF.
 //
 // Final and Incoming share the part's default template (operation_id IS
 // NULL); Set-up, both In-Process lists and Samples have one template per
@@ -42,15 +43,28 @@ function partSetupStatus(partIds) {
        WHERE l.rn = 1`
     )
     .all(ids);
+  // The part drawing (one per part, shown on every inspection type -- see
+  // drawings.js's getPartDrawing): the newest Final/Incoming revision that
+  // has a file, which isn't necessarily the current template revision.
+  const partDrawings = new Map(
+    db
+      .prepare(
+        `SELECT part_id, image_path, revision_label FROM (
+           SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.part_id ORDER BY d.version DESC, d.id DESC) AS rn
+           FROM balloon_drawings d
+           WHERE d.part_id IN (SELECT value FROM json_each(?)) AND d.operation_id IS NULL
+             AND d.image_path IS NOT NULL AND d.image_path <> ''
+         ) WHERE rn = 1`
+      )
+      .all(ids)
+      .map((d) => [d.part_id, { drawing: true, revision: d.revision_label?.trim() || null, image_path: d.image_path }])
+  );
+  const noDrawing = { drawing: false, revision: null, image_path: null };
+  for (const [partId, status] of byPart) status.part_drawing = partDrawings.get(partId) ?? noDrawing;
+
   const latestByOperation = new Map();
   for (const d of latest) {
-    const summary = {
-      template: d.points > 0,
-      points: d.points,
-      drawing: d.image_path != null,
-      revision: d.revision_label?.trim() || null,
-      image_path: d.image_path,
-    };
+    const summary = { template: d.points > 0, points: d.points, ...(partDrawings.get(d.part_id) ?? noDrawing) };
     if (d.operation_id == null) byPart.get(d.part_id).final = summary;
     else latestByOperation.set(d.operation_id, summary);
   }
@@ -68,7 +82,7 @@ function partSetupStatus(partIds) {
     status[o.scope].push({
       id: o.id,
       name: o.name,
-      ...(latestByOperation.get(o.id) || { template: false, points: 0, drawing: false, revision: null, image_path: null }),
+      ...(latestByOperation.get(o.id) || { template: false, points: 0, ...status.part_drawing }),
     });
   }
   return byPart;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, downloadInspectionPdf, downloadInspectionXlsx, inspectionPdfName } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import { hasAnyRole } from "../lib/roles";
+import { hasAnyRole, canDeleteInspection } from "../lib/roles";
 import { formatSpec, toStoredNumber } from "../lib/numeric";
 import { resultLabel, resultStatus, showsQuantity, timeAgo } from "../lib/format";
 import { formatPassFail, isSpecless, parsePassFail, summarizeCheckPoint } from "../lib/passfail";
@@ -182,6 +182,7 @@ export default function InspectionCapture() {
   const [signingReason, setSigningReason] = useState("");
   const [signing, setSigning] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
+  const [deletingSheet, setDeletingSheet] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [sampleMenu, setSampleMenu] = useState(null); // { sampleNumber, x, y }
@@ -242,6 +243,24 @@ export default function InspectionCapture() {
     : !!(drawing?.machine_log_mode ?? inspection?.machine_log_mode);
   const summaryPoints = drawing && isHundredPercent ? drawing.points.filter(isSpecless) : [];
   const gridPoints = drawing ? (isHundredPercent ? drawing.points.filter((p) => !isSpecless(p)) : drawing.points) : [];
+  // Final only: automatic Quantity count from boxes, set on the Data Sheet
+  // Template (box_pieces_per_box / box_samples_per_box, read live). Every
+  // sample row with at least one reading is one inspected piece; a leftover
+  // partial box (rows not a multiple of the per-box sample count) still
+  // counts as a full box.
+  const boxPiecesPerBox = inspection?.type === "final" && !isLocked ? Number(drawing?.box_pieces_per_box) || 0 : 0;
+  const boxSamplesPerBox = inspection?.type === "final" && !isLocked ? Number(drawing?.box_samples_per_box) || 0 : 0;
+  const boxCountOn = boxPiecesPerBox > 0 && boxSamplesPerBox > 0;
+  const filledSampleCount = boxCountOn
+    ? samples.filter((s) =>
+        gridPoints.some((p) => {
+          const v = values[cellKey(p.id, s)];
+          return v !== undefined && v !== null && String(v).trim() !== "";
+        })
+      ).length
+    : 0;
+  const boxesCounted = boxCountOn ? Math.ceil(filledSampleCount / boxSamplesPerBox) : 0;
+  const autoQuantity = boxCountOn && filledSampleCount > 0 ? boxesCounted * boxPiecesPerBox : null;
   // Matches the server-side guard on PUT /:id/status -- QC/admin/supervisor
   // sign anything; an operator signs only their own Operator In-Process
   // sheets. Hidden otherwise so nobody goes through the whole "type your
@@ -270,6 +289,9 @@ export default function InspectionCapture() {
   const savedValuesRef = useRef("{}");
   const savedSummariesRef = useRef("{}");
   const savedSampleRowsRef = useRef("{}");
+  // Last automatic Quantity applied (see the auto-count effect); undefined
+  // until the sheet's first load has set a baseline.
+  const autoQtyBaselineRef = useRef(undefined);
 
   const applyHeaderState = (insp) => {
     const headerState = {};
@@ -365,6 +387,7 @@ export default function InspectionCapture() {
   // Full load — only used on first mount / navigating to a different
   // inspection, where there's no unsaved local state yet to protect.
   const load = async () => {
+    autoQtyBaselineRef.current = undefined;
     try {
       const insp = await api.getInspection(inspectionId);
       setInspection(insp);
@@ -494,6 +517,30 @@ export default function InspectionCapture() {
   useEffect(() => {
     load();
   }, [inspectionId]);
+
+  // Automatic Quantity count (see autoQuantity above): whenever the count of
+  // sample rows with readings changes, Quantity follows it -- but only while
+  // Quantity is blank or still equal to the previous automatic value. Once
+  // the inspector types their own number (e.g. a short last box), it's left
+  // alone; the "Use" button next to the field re-applies the count. The
+  // first value seen after a load is only a baseline, so reopening a sheet
+  // never overwrites a Quantity that was typed by hand.
+  useEffect(() => {
+    if (!drawing || !inspection) return;
+    if (autoQtyBaselineRef.current === undefined) {
+      autoQtyBaselineRef.current = autoQuantity;
+      return;
+    }
+    const previousAuto = autoQtyBaselineRef.current;
+    if (autoQuantity === previousAuto) return;
+    autoQtyBaselineRef.current = autoQuantity;
+    setHeader((prev) => {
+      const current = String(prev.quantity ?? "").trim();
+      const followsAuto = current === "" || (previousAuto != null && Number(current) === previousAuto);
+      if (!followsAuto) return prev;
+      return { ...prev, quantity: autoQuantity == null ? "" : String(autoQuantity) };
+    });
+  }, [autoQuantity, drawing, inspection]);
 
   // Autosave: Header. Debounced so a whole burst of keystrokes across
   // several fields becomes one save shortly after the inspector pauses,
@@ -1023,6 +1070,34 @@ export default function InspectionCapture() {
     }
   };
 
+  // Delete from the open sheet itself, In Progress only -- who may delete
+  // which sheet is lib/roles.js's canDeleteInspection (mirrors DELETE
+  // /api/inspections/:id): Admin/Supervisor/QA Manager any sheet, anyone
+  // else only one they created that has never been signed. The detail
+  // response carries the latest signature (kept after an unlock) instead of
+  // the list's signed_by_id.
+  const canDeleteSheet =
+    !!inspection &&
+    inspection.status === "in_progress" &&
+    canDeleteInspection(user, { ...inspection, signed_by_id: inspection.signature?.user_id ?? null });
+
+  const handleDeleteSheet = async (afterDeleteTo) => {
+    const hasData = (inspection.measurements?.length ?? 0) > 0 || (inspection.pointSummaries?.length ?? 0) > 0;
+    const message = hasData
+      ? "Are you sure you want to delete this inspection?"
+      : "Are you sure you want to discard this empty Data Sheet? Nothing has been recorded on it.";
+    if (!(await confirm(message))) return;
+    setDeletingSheet(true);
+    setError(null);
+    try {
+      await api.deleteInspection(inspectionId);
+      navigate(afterDeleteTo, { replace: true });
+    } catch (e) {
+      setError(e.message);
+      setDeletingSheet(false);
+    }
+  };
+
   if (error && !inspection) {
     return (
       <div className="page">
@@ -1075,17 +1150,11 @@ export default function InspectionCapture() {
           <span className={`status status-${resultStatus(inspection)}`}>{resultLabel(resultStatus(inspection))}</span>
         </div>
         <div className="sheet-toolbar">
-          {/* One button per drawing file on the sheet's revision (sheet 2, a
-              detail drawing...). Falls back to image_path alone in case
-              files didn't come back with the drawing, and -- for an
-              operation template with no drawing of its own -- to the part's
-              Final drawing (part_drawing_files, see GET /api/drawings/:id). */}
-          {(drawing.files?.length
-            ? drawing.files
-            : drawing.image_path
-              ? [{ id: "primary", file_path: drawing.image_path }]
-              : drawing.part_drawing_files || []
-          ).map(
+          {/* One button per file of the part drawing this sheet shows (sheet
+              2, a detail drawing...) -- the same drawing on every inspection
+              type, chosen server-side (getInspectionDetail's drawing_files,
+              the revision its Rev comes from). */}
+          {(inspection.drawing_files || []).map(
             (f, i, all) => (
               <a
                 key={f.id}
@@ -1161,6 +1230,21 @@ export default function InspectionCapture() {
             </svg>
             {exportingXlsx ? "Exporting…" : "Export Excel"}
           </button>
+          {canDeleteSheet && (
+            <button
+              type="button"
+              className="toolbar-btn toolbar-btn-danger"
+              disabled={deletingSheet}
+              onClick={() => handleDeleteSheet(backTo)}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M3 6h18" />
+                <path d="M8 6V4h8v2" />
+                <path d="M6 6l1 14h10l1-14" />
+              </svg>
+              {deletingSheet ? "Deleting…" : "Delete Data Sheet"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1253,6 +1337,24 @@ export default function InspectionCapture() {
                     }
                     onChange={(e) => handleHeaderChange(field, e.target.value)}
                   />
+                )}
+                {field === "quantity" && boxCountOn && (
+                  <span className="muted box-count-hint">
+                    Auto: {boxesCounted} box{boxesCounted === 1 ? "" : "es"} × {boxPiecesPerBox} ={" "}
+                    {autoQuantity ?? 0} pcs
+                    {autoQuantity != null && String(header.quantity ?? "").trim() !== String(autoQuantity) && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="link-button"
+                          onClick={() => handleHeaderChange("quantity", String(autoQuantity))}
+                        >
+                          Use {autoQuantity}
+                        </button>
+                      </>
+                    )}
+                  </span>
                 )}
               </label>
             )

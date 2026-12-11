@@ -392,4 +392,30 @@ if (!db.prepare("PRAGMA table_info(inspections)").all().some((c) => c.name === "
   db.exec("ALTER TABLE inspections ADD COLUMN revision TEXT");
 }
 
+// Final Inspection's automatic Quantity count from boxes (see schema.sql).
+// NULL/off for every existing template -- nothing changes until QC sets it.
+const balloonDrawingsColumnsForBoxes = db.prepare("PRAGMA table_info(balloon_drawings)").all();
+if (!balloonDrawingsColumnsForBoxes.some((c) => c.name === "box_pieces_per_box")) {
+  db.exec("ALTER TABLE balloon_drawings ADD COLUMN box_pieces_per_box INTEGER");
+}
+if (!balloonDrawingsColumnsForBoxes.some((c) => c.name === "box_samples_per_box")) {
+  db.exec("ALTER TABLE balloon_drawings ADD COLUMN box_samples_per_box INTEGER");
+}
+
+// Incoming Inspection folder category per client. Used to be a hardcoded
+// name list in the frontend (so new suppliers couldn't be added from the
+// app); backfilled once from that list when the column is first added.
+if (!db.prepare("PRAGMA table_info(clients)").all().some((c) => c.name === "incoming_category")) {
+  const { LEGACY_INCOMING_CATEGORY_CLIENTS } = require("./lib/incomingCategories");
+  db.exec(
+    "ALTER TABLE clients ADD COLUMN incoming_category TEXT CHECK (incoming_category IN ('material','subcomponent','subcontractor'))"
+  );
+  const setCategory = db.prepare("UPDATE clients SET incoming_category = ? WHERE name = ?");
+  db.transaction(() => {
+    for (const [category, names] of Object.entries(LEGACY_INCOMING_CATEGORY_CLIENTS)) {
+      for (const name of names) setCategory.run(category, name);
+    }
+  })();
+}
+
 module.exports = db;

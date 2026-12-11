@@ -1,31 +1,59 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import PageNav from "../components/PageNav";
-import { INCOMING_CATEGORY_CLIENTS, INCOMING_CATEGORY_LABELS } from "../lib/incoming";
+import { INCOMING_CATEGORY_LABELS } from "../lib/incoming";
+
+// Same roles the backend's POST /api/clients allows.
+const CAN_ADD_SUPPLIER_ROLES = new Set(["admin", "qc", "engineer", "supervisor", "qa_manager"]);
 
 // Lists the client "folders" within one Incoming Inspection category
 // (Subcomponent or Subcontractor) -- see IncomingInspection.jsx for the
-// category picker and lib/incoming.js for the folder-to-category mapping.
+// category picker and lib/incoming.js for how a client gets its category.
 export default function IncomingFolders() {
   const { category } = useParams();
+  const { effectiveRole } = useAuth();
+  const canAddSupplier = CAN_ADD_SUPPLIER_ROLES.has(effectiveRole);
   const [clients, setClients] = useState([]);
   const [query, setQuery] = useState("");
+  const [newName, setNewName] = useState("");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
+  const load = () => api.getClients().then(setClients).catch((e) => setError(e.message));
+
   useEffect(() => {
-    api.getClients().then(setClients).catch((e) => setError(e.message));
+    load();
   }, []);
 
-  const names = INCOMING_CATEGORY_CLIENTS[category] || [];
   const folders = clients
-    .filter((c) => names.includes(c.name))
+    .filter((c) => c.incoming_category === category)
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const trimmedQuery = query.trim().toLowerCase();
   const visibleFolders = trimmedQuery
     ? folders.filter((c) => c.name.toLowerCase().includes(trimmedQuery))
     : folders;
+
+  const handleAdd = async (e) => {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      // An existing customer with this name (e.g. Siemens) is filed under
+      // this category as-is instead of creating a duplicate client.
+      await api.createClient({ name, incoming_category: category });
+      setNewName("");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="page">
@@ -52,6 +80,15 @@ export default function IncomingFolders() {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
+
+      {canAddSupplier && (
+        <form className="inline-form" onSubmit={handleAdd}>
+          <input placeholder="Supplier name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          <button type="submit" disabled={saving || !newName.trim()}>
+            Add supplier
+          </button>
+        </form>
+      )}
 
       {error && <p className="error">{error}</p>}
       <ul className="card-list">

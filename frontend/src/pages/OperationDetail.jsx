@@ -95,7 +95,7 @@ export default function OperationDetail() {
     setContextMenu(null);
     const message = inspection.is_blank
       ? "Discard this empty Data Sheet? Nothing has been recorded on it."
-      : "Delete this Data Sheet? An admin can restore it from Recently Deleted if needed.";
+      : "Are you sure you want to delete this inspection?";
     if (!(await confirm(message))) return;
     try {
       await api.deleteInspection(inspection.id);

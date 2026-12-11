@@ -530,8 +530,16 @@ async function generateInspectionXlsx(res, inspection) {
   // Tab names must be unique -- named by operation ("Op - Bending"), with a
   // counter only if two operations would truncate/sanitize to the same name.
   const usedNames = new Set(workbook.worksheets.map((ws) => ws.name.toLowerCase()));
-  (inspection.linkedInProcesses || []).forEach((linked) => {
-    const base = sheetName(linked.operation_name ? `Op - ${linked.operation_name}` : "Operator In-Process");
+  const linkedSheets = inspection.linkedInProcesses || [];
+  // An operation with several sheets (different days) adds each one's date
+  // to its tab name, e.g. "Op - Bending 12-09".
+  const perOperation = new Map();
+  linkedSheets.forEach((l) => perOperation.set(l.operation_id, (perOperation.get(l.operation_id) || 0) + 1));
+  linkedSheets.forEach((linked) => {
+    const opLabel = linked.operation_name ? `Op - ${linked.operation_name}` : "Operator In-Process";
+    const day = /^\d{4}-(\d{2})-(\d{2})/.exec(String(linked.date || ""));
+    const withDate = perOperation.get(linked.operation_id) > 1 && day ? ` ${day[1]}-${day[2]}` : "";
+    const base = sheetName(`${opLabel.slice(0, 31 - withDate.length)}${withDate}`);
     let name = base;
     for (let n = 2; usedNames.has(name.toLowerCase()); n++) name = sheetName(`${base.slice(0, 26)} (${n})`);
     usedNames.add(name.toLowerCase());

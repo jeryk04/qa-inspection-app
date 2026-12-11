@@ -87,7 +87,7 @@ export default function InspectionHistory() {
 
   const handleDelete = async (inspection) => {
     setContextMenu(null);
-    if (!(await confirm("Delete this inspection? An admin can restore it from Recently Deleted if needed."))) return;
+    if (!(await confirm("Are you sure you want to delete this inspection?"))) return;
     try {
       await api.deleteInspection(inspection.id);
       search();

@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS user_roles (
 CREATE TABLE IF NOT EXISTS clients (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   name          TEXT NOT NULL,
+  -- Incoming Inspection folder category (see backend/src/lib/incomingCategories.js);
+  -- NULL = a plain customer, not shown in the /incoming picker.
+  incoming_category TEXT CHECK (incoming_category IN ('material','subcomponent','subcontractor')),
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -101,6 +104,13 @@ CREATE TABLE IF NOT EXISTS balloon_drawings (
   -- reminded once this long has passed since the last reading was saved
   -- (see GET /api/inspections/reminders). Signed sheets never remind.
   reinspect_interval_minutes INTEGER,
+  -- Final only: automatic Quantity count from boxes. Both NULL = off. When
+  -- set, every sample row with a reading on a Final Data Sheet counts as an
+  -- inspected piece, and Quantity fills in as
+  -- ceil(rows / box_samples_per_box) * box_pieces_per_box (a leftover
+  -- partial box still counts as a full box). Read live from the template.
+  box_pieces_per_box  INTEGER,
+  box_samples_per_box INTEGER,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -334,6 +344,20 @@ CREATE TABLE IF NOT EXISTS deleted_items (
 -- create, view, or edit In-Process work for a customer listed here. Every
 -- other role is unrestricted by customer regardless of what's set here; for
 -- them this row is informational only (shown on the user's profile).
+-- Admin / assigned-Supervisor review of a Data Sheet Template, one row per
+-- drawing revision (no row = Not reviewed; a new revision starts unreviewed).
+-- content_fingerprint is the template's Find# columns + specs as they were
+-- when reviewed (see lib/templateFingerprint.js) -- if the template is
+-- edited afterward, the review stays but shows "Changed since review".
+CREATE TABLE IF NOT EXISTS template_reviews (
+  drawing_id          INTEGER PRIMARY KEY REFERENCES balloon_drawings(id) ON DELETE CASCADE,
+  status              TEXT NOT NULL CHECK (status IN ('approved', 'needs_changes')),
+  notes               TEXT,
+  content_fingerprint TEXT,
+  reviewed_by         INTEGER REFERENCES users(id),
+  reviewed_at         TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS user_clients (
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   client_id   INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,

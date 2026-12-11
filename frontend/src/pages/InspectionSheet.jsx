@@ -467,6 +467,7 @@ export default function InspectionSheet() {
               Operator In-Process Data Sheet
               {linked.operation_name ? ` — ${linked.operation_name}` : ""}
               {linked.job_number ? ` — WO# ${linked.job_number}` : ""}
+              {linked.date ? ` — ${formatDate(linked.date)}` : ""}
             </span>
           </div>
           <DataSheetReport inspection={linked} />

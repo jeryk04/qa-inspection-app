@@ -207,6 +207,14 @@ body {
   border-radius: 10px;
   box-shadow: var(--shadow-lg);
   padding: 8px;
+  /* The header is sticky, so the panel always opens just below the top of
+     the screen -- cap it to the visible height and scroll inside it, or
+     Log out falls off the bottom on short screens/tablets. dvh tracks the
+     real visible height on mobile browsers; vh is the fallback. */
+  max-height: calc(100vh - 80px);
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .account-menu-header {
@@ -1288,6 +1296,17 @@ h2 {
   color: var(--accent);
 }
 
+/* InspectionCapture.jsx -- Delete Data Sheet (In Progress only). */
+.toolbar-btn-danger {
+  color: var(--fail);
+}
+
+.toolbar-btn-danger:hover {
+  border-color: var(--fail);
+  background: var(--fail-bg);
+  color: var(--fail);
+}
+
 .audit-timeline {
   list-style: none;
   padding: 0;
@@ -1581,6 +1600,11 @@ h2 {
 .reinspect-reminder-hint {
   flex-basis: 100%;
   font-size: 13px;
+}
+
+/* InspectionCapture.jsx -- automatic Quantity count hint under Quantity. */
+.box-count-hint {
+  font-size: 12px;
 }
 
 /* InspectionCapture.jsx -- the open sheet's own reminder countdown. */
@@ -4103,4 +4127,235 @@ button.setup-chip-attach {
 .supplier-count-ok {
   color: var(--ok);
   font-weight: 600;
+}
+
+/* Template Review (TemplateReview.jsx, TemplateReviewPanel.jsx) */
+.status-not_reviewed {
+  background: var(--table-header-bg);
+  color: var(--text-muted);
+}
+
+.template-review-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 16px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.template-review-status,
+.review-status-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.template-review-notes,
+.review-notes {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 14px;
+}
+
+.template-review-hint {
+  margin: 0;
+  font-size: 13px;
+}
+
+.template-review-notes-form,
+.review-note-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.template-review-notes-form textarea,
+.review-note-form textarea {
+  width: 100%;
+  min-width: 200px;
+}
+
+.template-review-panel .actions-row {
+  margin: 0;
+}
+
+.review-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 12px 0;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-suppliers-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.review-suppliers-toggle input {
+  width: auto;
+  min-height: auto;
+}
+
+.review-table td {
+  vertical-align: top;
+}
+
+.review-table .row-actions {
+  flex-wrap: wrap;
+}
+
+.review-table .row-actions button {
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
+.review-by {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.review-notes {
+  margin-top: 4px;
+}
+
+/* Template Review -- Customers/Suppliers switch and Customer > Part # groups */
+.review-view-toggle {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.review-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.review-client {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.review-client > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 12px 16px;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.review-client-name {
+  font-weight: 700;
+}
+
+.review-client-parts {
+  font-size: 13px;
+}
+
+.review-client > summary .review-progress {
+  margin-left: auto;
+}
+
+.review-client .table-scroll {
+  padding: 0 12px 12px;
+}
+
+.review-client .review-table {
+  margin: 0;
+}
+
+.review-progress {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-progress-warn {
+  color: var(--fail);
+}
+
+.review-progress-muted {
+  color: var(--text-muted);
+}
+
+.review-part-row th {
+  background: var(--table-header-bg);
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 14px;
+}
+
+.review-part-number {
+  font-weight: 700;
+  margin-right: 12px;
+}
+
+.review-setup-link {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.review-drawing-yes {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.review-drawing-no {
+  color: var(--fail);
+  font-weight: 600;
+}
+
+/* PartDrawingCard.jsx -- the one drawing per part (Part setup page, editable;
+   Data Sheet Template page, read-only). */
+.part-drawing-card {
+  margin-bottom: 14px;
+}
+
+.part-drawing-card .part-setup-type-header h2 {
+  font-size: 16px;
+}
+
+.part-drawing-hint {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+.part-drawing-manage-link {
+  margin-left: auto;
+  font-size: 13.5px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.part-drawing-manage-link:hover {
+  text-decoration: underline;
+}
+
+.part-drawing-date {
+  font-size: 12.5px;
+  align-self: center;
+}
+
+.part-drawing-form-hint {
+  font-size: 12.5px;
+  align-self: center;
+}
+
+.part-drawing-upload {
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }

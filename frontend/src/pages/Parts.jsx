@@ -40,39 +40,10 @@ function chipTitle(t, status) {
 }
 
 // One chip per inspection type (✓ set up, n/m operations set up, or —),
-// each linking to its template, plus the Final/Incoming drawing: its Rev
-// (opens the file) or, when missing, an inline "Attach drawing" form for
-// anyone who can edit templates.
-function SetupSummary({ partId, status, types, canAttach, onAttached }) {
-  const [attaching, setAttaching] = useState(false);
-  const [file, setFile] = useState(null);
-  const [revision, setRevision] = useState(status.final.revision || "");
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState(null);
-
-  // Same as DataSheetTemplate.jsx's upload: a new template revision carrying
-  // the current Find# columns forward, now with the drawing file and Rev.
-  const handleAttach = async (e) => {
-    e.preventDefault();
-    if (!file) return;
-    setUploading(true);
-    setError(null);
-    const formData = new FormData();
-    formData.append("part_id", partId);
-    formData.append("image", file);
-    if (revision.trim()) formData.append("revision_label", revision.trim());
-    try {
-      await api.uploadDrawing(formData);
-      setAttaching(false);
-      setFile(null);
-      onAttached();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setUploading(false);
-    }
-  };
-
+// each linking to its template, plus the part drawing (one per part, shown
+// on every inspection type): its Rev (opens the file) or, when missing, an
+// "Attach drawing" link to the part's page -- the one place it's uploaded.
+function SetupSummary({ partId, status, types, canAttach, setupHref }) {
   return (
     <div className="setup-summary-wrap">
       <span className="setup-summary">
@@ -103,34 +74,13 @@ function SetupSummary({ partId, status, types, canAttach, onAttached }) {
             Drawing ✓{status.final.revision ? ` · Rev ${status.final.revision}` : " · no Rev"}
           </a>
         ) : canAttach ? (
-          <button
-            type="button"
-            className="setup-chip setup-chip-attach"
-            aria-expanded={attaching}
-            onClick={() => setAttaching((v) => !v)}
-          >
-            {attaching ? "Cancel" : "+ Attach drawing"}
-          </button>
+          <Link to={setupHref} className="setup-chip setup-chip-attach" title="Upload the part drawing on the part's page">
+            + Attach drawing
+          </Link>
         ) : (
           <span className="setup-chip setup-chip-none">Drawing —</span>
         )}
       </span>
-
-      {attaching && (
-        <form className="setup-attach-form" onSubmit={handleAttach}>
-          <input type="file" accept="image/*,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          <input
-            className="setup-attach-rev"
-            placeholder="Rev (e.g. B)"
-            value={revision}
-            onChange={(e) => setRevision(e.target.value)}
-          />
-          <button type="submit" disabled={!file || uploading}>
-            {uploading ? "Uploading…" : "Attach"}
-          </button>
-          {error && <span className="error">{error}</span>}
-        </form>
-      )}
     </div>
   );
 }
@@ -149,8 +99,13 @@ export default function Parts() {
   // matters for a supplier's part: its Incoming template and drawing.
   const isSupplierMode = isBrowseMode && searchParams.get("supplier") === "1";
   const canManageCatalog = isBrowseMode && CAN_MANAGE_CATALOG_ROLES.has(effectiveRole);
+  // Incoming Inspection folders (Incoming Material, a Subcomponent or
+  // Subcontractor folder) also get "Add part": a new material number or
+  // supplier part shows up there first, at receiving.
+  const canAddPart = (isBrowseMode || type === "incoming") && CAN_MANAGE_CATALOG_ROLES.has(effectiveRole);
   const [parts, setParts] = useState([]);
   const [clientName, setClientName] = useState(null);
+  const [clientCategory, setClientCategory] = useState(null);
   const [query, setQuery] = useState("");
   const [partNumber, setPartNumber] = useState("");
   const [description, setDescription] = useState("");
@@ -183,7 +138,11 @@ export default function Parts() {
   useEffect(() => {
     api
       .getClients()
-      .then((clients) => setClientName(clients.find((c) => String(c.id) === clientId)?.name ?? null))
+      .then((clients) => {
+        const client = clients.find((c) => String(c.id) === clientId);
+        setClientName(client?.name ?? null);
+        setClientCategory(client?.incoming_category ?? null);
+      })
       .catch(() => {});
   }, [clientId]);
 
@@ -263,6 +222,7 @@ export default function Parts() {
     return type ? `/parts/${id}/inspections?type=${type}` : `/parts/${id}/inspections`;
   };
 
+  const isMaterial = type === "incoming" && clientCategory === "material";
   const trimmedQuery = query.trim().toLowerCase();
   const visibleParts = useMemo(() => {
     // A "double duty" client (e.g. Kawasaki, TRB) can have a part filed
@@ -287,7 +247,7 @@ export default function Parts() {
       <PageNav
         backTo={
           type === "incoming"
-            ? incomingBackHref(clientName)
+            ? incomingBackHref(clientCategory)
             : isSupplierMode
               ? "/suppliers"
               : isBrowseMode
@@ -300,7 +260,7 @@ export default function Parts() {
         items={[
           { label: "Home", to: "/" },
           type === "incoming"
-            ? { label: "Folders", to: incomingBackHref(clientName) }
+            ? { label: "Folders", to: incomingBackHref(clientCategory) }
             : isSupplierMode
               ? { label: "Suppliers", to: "/suppliers" }
               : {
@@ -325,10 +285,10 @@ export default function Parts() {
         />
       </div>
 
-      {canManageCatalog && (
+      {canAddPart && (
         <form className="inline-form" onSubmit={handleSubmit}>
           <input
-            placeholder="Part number"
+            placeholder={isMaterial ? "Material number" : "Part number"}
             value={partNumber}
             onChange={(e) => setPartNumber(e.target.value)}
           />
@@ -337,7 +297,7 @@ export default function Parts() {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
-          <button type="submit">Add part</button>
+          <button type="submit">{isMaterial ? "Add material" : "Add part"}</button>
         </form>
       )}
 
@@ -389,7 +349,7 @@ export default function Parts() {
                     status={setupStatus[p.id]}
                     types={isSupplierMode ? SUPPLIER_SETUP_TYPES : SETUP_TYPES}
                     canAttach={canManageCatalog}
-                    onAttached={load}
+                    setupHref={partHref(p.id)}
                   />
                 )}
               </>

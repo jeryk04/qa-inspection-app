@@ -26,6 +26,7 @@ import InspectorPerformance from "./pages/InspectorPerformance";
 import InspectorDetail from "./pages/InspectorDetail";
 import PartSetup from "./pages/PartSetup";
 import Suppliers from "./pages/Suppliers";
+import TemplateReview from "./pages/TemplateReview";
 import { hasAnyRole } from "./lib/roles";
 import "./App.css";
 
@@ -61,6 +62,15 @@ function RequireAdmin({ children }) {
   const { user, loading } = useAuth();
   if (loading) return null;
   if (user?.role !== "admin") return <Navigate to="/" replace />;
+  return children;
+}
+
+// Template Review: Admin, or a Supervisor (who sees only their assigned
+// customers) -- mirrors backend/src/routes/templateReviews.js.
+function RequireTemplateReviewer({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!hasAnyRole(user, ["admin", "supervisor"])) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -266,6 +276,16 @@ function AppShell() {
                 <RequireAdmin>
                   <AdminTrash />
                 </RequireAdmin>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/template-review"
+            element={
+              <RequireAuth>
+                <RequireTemplateReviewer>
+                  <TemplateReview />
+                </RequireTemplateReviewer>
               </RequireAuth>
             }
           />
