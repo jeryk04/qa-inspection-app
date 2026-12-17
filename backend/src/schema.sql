@@ -320,10 +320,9 @@ CREATE TABLE IF NOT EXISTS signatures (
 
 -- Admin recycle bin. A row captures everything needed to fully restore
 -- something an admin-triggered cascade delete removed (see
--- backend/src/lib/trash.js) -- entity_type is only 'operation' today
--- (deleting an Operation now cascades its Data Sheet Template and
--- inspection history instead of being blocked), but the shape is generic
--- so another entity type can reuse it later without a redesign.
+-- backend/src/lib/trash.js) -- entity_type is 'operation' or 'part'
+-- (with its templates and inspection history) or 'inspection' (one Data
+-- Sheet); the shape is generic so another type can reuse it later.
 -- restored_at stays NULL while the item is still recoverable; once
 -- restored (or purged) it's kept for its own record of who did what.
 CREATE TABLE IF NOT EXISTS deleted_items (

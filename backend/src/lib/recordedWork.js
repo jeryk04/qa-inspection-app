@@ -14,17 +14,14 @@ const IS_BLANK_SQL = `(
   AND NOT EXISTS (SELECT 1 FROM inspection_certs x WHERE x.inspection_id = i.id)
 )`;
 
-// How many Data Sheets with something recorded a part, or a whole
-// customer/supplier folder, has. Deleting either one must be refused while
-// this isn't 0: the foreign keys cascade all the way down (part -> sheets ->
-// measurements, signatures), so the database itself does NOT stop it.
-const countForPart = db.prepare(
-  `SELECT COUNT(*) AS n FROM inspections i WHERE i.part_id = ? AND NOT ${IS_BLANK_SQL}`
-);
+// How many Data Sheets with something recorded a whole customer/supplier
+// folder has. Deleting the folder is refused while this isn't 0: the foreign
+// keys cascade all the way down (parts -> sheets -> measurements,
+// signatures), so the database itself does NOT stop it. (Deleting one part
+// is allowed: it goes to Recently Deleted, see lib/trash.js.)
 const countForClient = db.prepare(
   `SELECT COUNT(*) AS n FROM inspections i JOIN parts p ON p.id = i.part_id WHERE p.client_id = ? AND NOT ${IS_BLANK_SQL}`
 );
-const recordedSheetsForPart = (partId) => countForPart.get(partId).n;
 const recordedSheetsForClient = (clientId) => countForClient.get(clientId).n;
 
-module.exports = { IS_BLANK_SQL, recordedSheetsForPart, recordedSheetsForClient };
+module.exports = { IS_BLANK_SQL, recordedSheetsForClient };

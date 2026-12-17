@@ -203,7 +203,19 @@ export default function Parts() {
       ? `the ${INCOMING_CATEGORY_LABELS[clientCategory]} folder "${clientName}"`
       : `the customer "${clientName}"`;
     const where = clientName ? ` from ${from}` : "";
-    if (!(await confirm(`Delete part "${part.part_number}"${where}? This can't be undone.`))) return;
+    let sheets = "";
+    try {
+      const count = (await api.getInspections({ part_id: part.id })).length;
+      if (count > 0) sheets = ` and its ${count} Data Sheet${count === 1 ? "" : "s"}`;
+    } catch {
+      sheets = " and all its Data Sheets";
+    }
+    if (
+      !(await confirm(
+        `Delete part "${part.part_number}"${sheets}${where}? An admin can restore it from Recently Deleted.`
+      ))
+    )
+      return;
     try {
       await api.deletePart(part.id);
       load();

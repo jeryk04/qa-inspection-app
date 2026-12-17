@@ -99,6 +99,8 @@ const ACTION_LABELS = {
   signed_approved: "Signed — Approved",
   signed_rejected: "Signed — Rejected",
   unlocked: "Reopened for editing",
+  deleted: "Deleted",
+  restored: "Restored from Recently Deleted",
 };
 
 // Dot color in the History timeline -- the two signing outcomes get their
