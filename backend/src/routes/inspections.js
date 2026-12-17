@@ -16,6 +16,7 @@ const { parsePassFailState } = require("../lib/passfail");
 const attachRole = require("../middleware/attachRole");
 const requireRole = require("../middleware/requireRole");
 const { isAssignedToClient, isCustomerRestricted } = require("../lib/operatorAccess");
+const { IS_BLANK_SQL } = require("../lib/recordedWork");
 const { computeWithinTolerance } = require("../lib/tolerance");
 const { performedBySql, DATA_ENTRY_ACTIONS } = require("../lib/performedBy");
 const { hasRole } = require("../lib/roles");
@@ -175,20 +176,8 @@ function requiredOperations(inspection) {
 }
 
 // GET /api/inspections?part_id=1&type=final&client_id=1&status=approved&date_from=2026-01-01&date_to=2026-12-31&operation_id=1&job_number=12345
-// A "blank" Data Sheet: opened (still in_progress, never signed) but nothing
-// recorded on it -- no measurements, 100% tallies, sample-log rows, photos
-// or certs. Header fields alone don't count. Deleting one skips Recently
-// Deleted, since there's nothing to recover -- see DELETE /:id. `i` must be
-// the inspections alias in scope.
-const IS_BLANK_SQL = `(
-  i.status = 'in_progress'
-  AND NOT EXISTS (SELECT 1 FROM signatures x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM measurements x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_point_summaries x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_sample_rows x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_photos x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_certs x WHERE x.inspection_id = i.id)
-)`;
+// IS_BLANK_SQL (lib/recordedWork.js): deleting a blank Data Sheet skips
+// Recently Deleted, since there's nothing to recover -- see DELETE /:id.
 
 router.get("/", (req, res) => {
   const { part_id, type, client_id, status, date_from, date_to, operation_id, job_number } = req.query;
@@ -445,7 +434,7 @@ router.get("/recent-activity", attachRole, (req, res) => {
 
   const customers = db
     .prepare(
-      `SELECT DISTINCT c.id, c.name
+      `SELECT DISTINCT c.id, c.name, c.incoming_category
        ${fromLatestSignature}
        WHERE ${scope.join(" AND ")}
        ORDER BY c.name COLLATE NOCASE`
@@ -939,9 +928,22 @@ router.post("/", attachRole, (req, res) => {
   if (openExisting) return res.json(openExisting);
 
   const part = db
-    .prepare(`SELECT p.*, c.name AS client_name FROM parts p JOIN clients c ON c.id = p.client_id WHERE p.id = ?`)
+    .prepare(`SELECT p.*, c.name AS client_name, c.incoming_category FROM parts p JOIN clients c ON c.id = p.client_id WHERE p.id = ?`)
     .get(part_id);
   if (!part) return res.status(404).json({ error: "Part not found" });
+  // Customer parts and supplier parts are separate lists, even when the names
+  // match: Incoming is only for an Incoming folder's parts, every other type
+  // only for a customer's.
+  if (type === "incoming" && !part.incoming_category) {
+    return res.status(400).json({
+      error: `"${part.part_number}" here is the customer's part (${part.client_name}). For an Incoming Inspection, open the part from its supplier folder.`,
+    });
+  }
+  if (type !== "incoming" && part.incoming_category) {
+    return res.status(400).json({
+      error: `"${part.part_number}" here is a supplier's part (${part.client_name}), which only has Incoming Inspections. Open the part from Customers instead.`,
+    });
+  }
   if (isCustomerRestricted(req.user) && !isAssignedToClient(req.user.id, part.client_id)) {
     return res.status(403).json({
       error: "You're not assigned to this customer. Ask an admin to assign it to you in Admin > Users.",

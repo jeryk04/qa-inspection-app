@@ -5,6 +5,7 @@ const requireRole = require("../middleware/requireRole");
 const { archiveOperation } = require("../lib/trash");
 const { isAssignedToClient, isCustomerRestricted } = require("../lib/operatorAccess");
 const { partSetupStatus } = require("../lib/partSetup");
+const { recordedSheetsForPart } = require("../lib/recordedWork");
 
 const router = express.Router();
 
@@ -140,9 +141,15 @@ router.put("/:id", (req, res) => {
   }
 });
 
-// DELETE /api/parts/:id  (cascades to its drawings/inspections; blocked if any
-// inspection already has recorded measurements, to protect quality records)
+// DELETE /api/parts/:id  (cascades to its drawings and blank Data Sheets;
+// blocked if any Data Sheet has something recorded, to protect quality records)
 router.delete("/:id", attachRole, requireRole("qc", "admin", "supervisor", "qa_manager"), (req, res) => {
+  const recorded = recordedSheetsForPart(req.params.id);
+  if (recorded > 0) {
+    return res.status(409).json({
+      error: `This part can't be deleted because it has ${recorded} Data Sheet${recorded === 1 ? "" : "s"} with recorded data.`,
+    });
+  }
   try {
     const result = db.prepare("DELETE FROM parts WHERE id = ?").run(req.params.id);
     if (result.changes === 0) return res.status(404).json({ error: "Part not found" });
@@ -190,6 +197,15 @@ router.post("/:partId/operations", attachRole, requireRole("qc", "admin", "engin
   if (!name) return res.status(400).json({ error: "name is required" });
   if (!VALID_OPERATION_SCOPES.includes(scope)) {
     return res.status(400).json({ error: `scope must be one of: ${VALID_OPERATION_SCOPES.join(", ")}` });
+  }
+  // Operations are for Set-up/In-Process/Samples, which supplier parts
+  // don't have (see the same rule in inspections.js's POST /).
+  const folder = db
+    .prepare("SELECT c.name, c.incoming_category FROM parts p JOIN clients c ON c.id = p.client_id WHERE p.id = ?")
+    .get(req.params.partId);
+  if (!folder) return res.status(404).json({ error: "Part not found" });
+  if (folder.incoming_category) {
+    return res.status(400).json({ error: `${folder.name} is a supplier folder -- its parts only have Incoming Inspections.` });
   }
 
   try {

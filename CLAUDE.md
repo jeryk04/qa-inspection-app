@@ -84,7 +84,15 @@ single value per point.
   tap-in shortcut; that bypass was removed so every account — including
   Operator — now carries a real PIN, since a shared shop-floor tablet is
   exactly the kind of device you don't want wide open.)
-- `clients` — the company's clients
+- `clients` — either a **customer** (`incoming_category` NULL: Final, Set-up,
+  In-Process, Samples) or an **Incoming folder** (`material`/`subcomponent`/
+  `subcontractor`) — never both. A supplier and a customer can share a name
+  (e.g. Siemens), but they are two separate rows with separate parts, even
+  when a part number matches; deleting or editing one side must never touch
+  the other. (They used to share one row, and deleting a part from Final
+  deleted it from Subcomponent too — `backend/src/lib/splitSupplierFolders.js`
+  separated the existing data, and `POST /api/inspections` now enforces the
+  split.)
 - `parts` — parts, each associated with a client
 - `balloon_drawings` — a Data Sheet Template revision (Final/Incoming:
   `operation_id IS NULL`; or one operation's). The drawing file is **one

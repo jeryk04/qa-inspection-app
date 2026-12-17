@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useConfirm } from "../hooks/useConfirm";
-import { incomingBackHref, INCOMING_ONLY_PARTS } from "../lib/incoming";
+import { incomingBackHref, INCOMING_CATEGORY_LABELS } from "../lib/incoming";
 import PageNav from "../components/PageNav";
 import { SETUP_TYPES, SUPPLIER_SETUP_TYPES, operationsListHref, setupState } from "../lib/partSetup";
 
@@ -130,11 +130,8 @@ export default function Parts() {
     load();
   }, [clientId]);
 
-  // Needed both to route the "back" link when arrived via Incoming
-  // Inspection (see lib/incoming.js) AND, regardless of entry point, to
-  // check a part's name against INCOMING_ONLY_PARTS below -- getParts
-  // doesn't include the client's own name, and there's no single-client
-  // fetch endpoint.
+  // Needed to route the "back" link when arrived via Incoming Inspection
+  // (see lib/incoming.js) and to name the folder in the delete confirmation.
   useEffect(() => {
     api
       .getClients()
@@ -200,7 +197,13 @@ export default function Parts() {
 
   const handleDelete = async (part) => {
     setContextMenu(null);
-    if (!(await confirm(`Delete part "${part.part_number}"? This can't be undone.`))) return;
+    // Says which list it's deleted from: a customer and a supplier folder can
+    // share a name and even a part number, but they're separate parts.
+    const from = clientCategory
+      ? `the ${INCOMING_CATEGORY_LABELS[clientCategory]} folder "${clientName}"`
+      : `the customer "${clientName}"`;
+    const where = clientName ? ` from ${from}` : "";
+    if (!(await confirm(`Delete part "${part.part_number}"${where}? This can't be undone.`))) return;
     try {
       await api.deletePart(part.id);
       load();
@@ -225,22 +228,13 @@ export default function Parts() {
   const isMaterial = type === "incoming" && clientCategory === "material";
   const trimmedQuery = query.trim().toLowerCase();
   const visibleParts = useMemo(() => {
-    // A "double duty" client (e.g. Kawasaki, TRB) can have a part filed
-    // under it purely for Incoming Inspection browsing (see lib/incoming.js)
-    // alongside its real manufacturing parts -- only show that entry when
-    // actually reached via the /incoming flow, not from Final/Set-up/
-    // In-Process, where it isn't a real part to inspect.
-    const scoped =
-      type === "incoming"
-        ? parts
-        : parts.filter((p) => !INCOMING_ONLY_PARTS.has(`${clientName}:${p.part_number}`));
-    if (!trimmedQuery) return scoped;
-    return scoped.filter(
+    if (!trimmedQuery) return parts;
+    return parts.filter(
       (p) =>
         p.part_number.toLowerCase().includes(trimmedQuery) ||
         (p.description && p.description.toLowerCase().includes(trimmedQuery))
     );
-  }, [parts, trimmedQuery, type, clientName]);
+  }, [parts, trimmedQuery]);
 
   return (
     <div className="page">
