@@ -392,6 +392,12 @@ if (!db.prepare("PRAGMA table_info(inspections)").all().some((c) => c.name === "
   db.exec("ALTER TABLE inspections ADD COLUMN revision TEXT");
 }
 
+// A template's automatic note (see schema.sql). NULL/none for every
+// existing template.
+if (!db.prepare("PRAGMA table_info(balloon_drawings)").all().some((c) => c.name === "default_notes")) {
+  db.exec("ALTER TABLE balloon_drawings ADD COLUMN default_notes TEXT");
+}
+
 // Final Inspection's automatic Quantity count from boxes (see schema.sql).
 // NULL/off for every existing template -- nothing changes until QC sets it.
 const balloonDrawingsColumnsForBoxes = db.prepare("PRAGMA table_info(balloon_drawings)").all();

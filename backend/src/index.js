@@ -46,7 +46,14 @@ app.use(
 );
 app.use(express.json());
 app.use(cookieParser());
-app.use("/uploads", express.static(path.join(__dirname, "..", "uploads")));
+// nosniff: an attached file is served as what its extension says, never
+// guessed into something the browser would run.
+app.use(
+  "/uploads",
+  express.static(path.join(__dirname, "..", "uploads"), {
+    setHeaders: (res) => res.setHeader("X-Content-Type-Options", "nosniff"),
+  })
+);
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 

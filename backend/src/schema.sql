@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS balloon_drawings (
   -- partial box still counts as a full box). Read live from the template.
   box_pieces_per_box  INTEGER,
   box_samples_per_box INTEGER,
+  -- Automatic note (any type): copied into the Notes of every new Data
+  -- Sheet created on this template, where the inspector can still edit
+  -- it. NULL = none. Changing it never touches sheets already started.
+  default_notes TEXT,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -271,7 +275,10 @@ CREATE INDEX IF NOT EXISTS idx_inspection_photos_inspection ON inspection_photos
 -- as PDFs to an Incoming Inspection Data Sheet -- Material, Subcomponent and
 -- Subcontractor alike. Kept separate from inspection_photos since a cert is
 -- a document of record, not a visual reference, and needs its original file
--- name shown. Zero or more per inspection.
+-- name shown. Zero or more per inspection. On every other Data Sheet type
+-- (Final, Set-up, In-Process) the same table holds general attached files
+-- (any allowed document/image/CAD type, see routes/inspections.js's
+-- ATTACHMENT_EXTENSIONS), shown as "Files" instead of "Certs".
 CREATE TABLE IF NOT EXISTS inspection_certs (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   inspection_id INTEGER NOT NULL REFERENCES inspections(id) ON DELETE CASCADE,
