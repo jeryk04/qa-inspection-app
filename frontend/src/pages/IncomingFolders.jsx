@@ -43,8 +43,8 @@ export default function IncomingFolders() {
     setSaving(true);
     setError(null);
     try {
-      // An existing customer with this name (e.g. Siemens) is filed under
-      // this category as-is instead of creating a duplicate client.
+      // Always its own folder with its own parts, even when a customer has
+      // the same name (e.g. Siemens).
       await api.createClient({ name, incoming_category: category });
       setNewName("");
       await load();

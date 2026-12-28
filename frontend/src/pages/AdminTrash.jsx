@@ -4,16 +4,18 @@ import PageNav from "../components/PageNav";
 import { useConfirm } from "../hooks/useConfirm";
 import { timeAgo } from "../lib/format";
 
-const ENTITY_LABELS = { operation: "Operation", inspection: "Data Sheet" };
+const ENTITY_LABELS = { part: "Part", operation: "Operation", inspection: "Data Sheet" };
 
 // Admin-only recycle bin -- lists deleted_items still awaiting recovery
-// (see backend/src/lib/trash.js): deleted Operations (with their Data Sheet
+// (see backend/src/lib/trash.js): deleted parts (with their templates,
+// operations and every Data Sheet, see Parts.jsx), deleted Operations (with their Data Sheet
 // Template and inspection history, see OperationsList.jsx's delete confirm)
 // and single Data Sheets deleted from History or a Data Sheets list.
 export default function AdminTrash() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
   const [confirm, confirmDialog] = useConfirm();
 
   const load = () => {
@@ -29,8 +31,10 @@ export default function AdminTrash() {
 
   const handleRestore = async (item) => {
     setError(null);
+    setNotice(null);
     try {
       await api.restoreTrash(item.id);
+      setNotice(`Restored: ${item.label}`);
       load();
     } catch (e) {
       setError(e.message);
@@ -52,8 +56,12 @@ export default function AdminTrash() {
     <div className="page">
       <PageNav backTo="/" backLabel="Back to Home" items={[{ label: "Home", to: "/" }, { label: "Recently Deleted" }]} />
       <h1>Recently Deleted</h1>
-      <p className="muted">Items deleted from the app can be restored here.</p>
+      <p className="muted">
+        Parts, operations and Data Sheets deleted from the app can be restored here. Restoring a part brings back its
+        templates and all the Data Sheets it had.
+      </p>
 
+      {notice && <p className="muted">{notice}</p>}
       {error && <p className="error">{error}</p>}
 
       {loading ? (

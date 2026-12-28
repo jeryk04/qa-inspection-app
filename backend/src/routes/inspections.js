@@ -16,6 +16,7 @@ const { parsePassFailState } = require("../lib/passfail");
 const attachRole = require("../middleware/attachRole");
 const requireRole = require("../middleware/requireRole");
 const { isAssignedToClient, isCustomerRestricted } = require("../lib/operatorAccess");
+const { IS_BLANK_SQL } = require("../lib/recordedWork");
 const { computeWithinTolerance } = require("../lib/tolerance");
 const { performedBySql, DATA_ENTRY_ACTIONS } = require("../lib/performedBy");
 const { hasRole } = require("../lib/roles");
@@ -56,19 +57,44 @@ const uploadPhoto = multer({
   },
 });
 
-// Supplier certs (POST /:id/certs below) -- PDFs only, same disk storage.
-const certStorage = multer.diskStorage({
+// Attached files (POST /:id/certs below), same disk storage. One table,
+// inspection_certs, holds both kinds: on an Incoming Data Sheet they're the
+// supplier's certs (PDF only -- they're what "Certification required"
+// checks for); on every other Data Sheet they're general supporting files.
+// Those are limited to everyday document / image / CAD types, since
+// /uploads is served straight from the API origin: anything a browser would
+// run as a page (.html, .svg, .js...) is refused.
+const ATTACHMENT_EXTENSIONS = new Set([
+  ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".xlsm", ".csv", ".txt", ".rtf", ".ppt", ".pptx", ".msg",
+  ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic",
+  ".dxf", ".dwg", ".step", ".stp", ".igs", ".iges", ".stl", ".zip",
+]);
+const ATTACHMENT_MAX_MB = 25;
+function attachmentExtension(file) {
+  return path.extname(file.originalname).toLowerCase();
+}
+const attachmentStorage = multer.diskStorage({
   destination: path.join(__dirname, "..", "..", "uploads"),
   filename: (req, file, cb) => {
-    cb(null, `cert-${Date.now()}.pdf`);
+    const prefix = req.inspectionType === "incoming" ? "cert" : "file";
+    const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    cb(null, `${prefix}-${unique}${attachmentExtension(file)}`);
   },
 });
-const uploadCert = multer({
-  storage: certStorage,
-  limits: { fileSize: 25 * 1024 * 1024 },
+const uploadAttachment = multer({
+  storage: attachmentStorage,
+  limits: { fileSize: ATTACHMENT_MAX_MB * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    const isPdf = file.mimetype === "application/pdf" || path.extname(file.originalname).toLowerCase() === ".pdf";
-    if (!isPdf) return cb(new Error("Only PDF files can be attached as certs."));
+    const ext = attachmentExtension(file);
+    if (req.inspectionType === "incoming") {
+      if (ext !== ".pdf") return cb(new Error("Only PDF files can be attached as certs."));
+    } else if (!ATTACHMENT_EXTENSIONS.has(ext)) {
+      return cb(
+        new Error(
+          `"${file.originalname}" can't be attached. Allowed: PDF, Word, Excel, PowerPoint, CSV, text, Outlook messages, images, CAD (DXF, DWG, STEP, IGES, STL) and ZIP.`
+        )
+      );
+    }
     cb(null, true);
   },
 });
@@ -175,20 +201,8 @@ function requiredOperations(inspection) {
 }
 
 // GET /api/inspections?part_id=1&type=final&client_id=1&status=approved&date_from=2026-01-01&date_to=2026-12-31&operation_id=1&job_number=12345
-// A "blank" Data Sheet: opened (still in_progress, never signed) but nothing
-// recorded on it -- no measurements, 100% tallies, sample-log rows, photos
-// or certs. Header fields alone don't count. Deleting one skips Recently
-// Deleted, since there's nothing to recover -- see DELETE /:id. `i` must be
-// the inspections alias in scope.
-const IS_BLANK_SQL = `(
-  i.status = 'in_progress'
-  AND NOT EXISTS (SELECT 1 FROM signatures x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM measurements x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_point_summaries x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_sample_rows x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_photos x WHERE x.inspection_id = i.id)
-  AND NOT EXISTS (SELECT 1 FROM inspection_certs x WHERE x.inspection_id = i.id)
-)`;
+// IS_BLANK_SQL (lib/recordedWork.js): deleting a blank Data Sheet skips
+// Recently Deleted, since there's nothing to recover -- see DELETE /:id.
 
 router.get("/", (req, res) => {
   const { part_id, type, client_id, status, date_from, date_to, operation_id, job_number } = req.query;
@@ -445,7 +459,7 @@ router.get("/recent-activity", attachRole, (req, res) => {
 
   const customers = db
     .prepare(
-      `SELECT DISTINCT c.id, c.name
+      `SELECT DISTINCT c.id, c.name, c.incoming_category
        ${fromLatestSignature}
        WHERE ${scope.join(" AND ")}
        ORDER BY c.name COLLATE NOCASE`
@@ -939,9 +953,22 @@ router.post("/", attachRole, (req, res) => {
   if (openExisting) return res.json(openExisting);
 
   const part = db
-    .prepare(`SELECT p.*, c.name AS client_name FROM parts p JOIN clients c ON c.id = p.client_id WHERE p.id = ?`)
+    .prepare(`SELECT p.*, c.name AS client_name, c.incoming_category FROM parts p JOIN clients c ON c.id = p.client_id WHERE p.id = ?`)
     .get(part_id);
   if (!part) return res.status(404).json({ error: "Part not found" });
+  // Customer parts and supplier parts are separate lists, even when the names
+  // match: Incoming is only for an Incoming folder's parts, every other type
+  // only for a customer's.
+  if (type === "incoming" && !part.incoming_category) {
+    return res.status(400).json({
+      error: `"${part.part_number}" here is the customer's part (${part.client_name}). For an Incoming Inspection, open the part from its supplier folder.`,
+    });
+  }
+  if (type !== "incoming" && part.incoming_category) {
+    return res.status(400).json({
+      error: `"${part.part_number}" here is a supplier's part (${part.client_name}), which only has Incoming Inspections. Open the part from Customers instead.`,
+    });
+  }
   if (isCustomerRestricted(req.user) && !isAssignedToClient(req.user.id, part.client_id)) {
     return res.status(403).json({
       error: "You're not assigned to this customer. Ask an admin to assign it to you in Admin > Users.",
@@ -955,8 +982,12 @@ router.post("/", attachRole, (req, res) => {
   // (not read live via a join later) so an already-created Data Sheet keeps
   // whatever was true when it was started, even if the template's setting
   // changes afterward.
+  // The template's automatic note is copied the same way, into Notes,
+  // unless the request brings its own.
   const drawingDefaults = drawing_id
-    ? db.prepare("SELECT hundred_percent_inspection, machine_log_mode FROM balloon_drawings WHERE id = ?").get(drawing_id)
+    ? db
+        .prepare("SELECT hundred_percent_inspection, machine_log_mode, default_notes FROM balloon_drawings WHERE id = ?")
+        .get(drawing_id)
     : null;
 
   const columns = ["part_id", "drawing_id", "type", "operation_id", "created_by", "updated_by", ...HEADER_FIELDS];
@@ -972,6 +1003,10 @@ router.post("/", attachRole, (req, res) => {
     // customer ever needs to differ from the client record (e.g. drop-ship).
     ...HEADER_FIELDS.map((f) => {
       if (f === "customer") return req.body.customer ?? part.client_name;
+      if (f === "notes") {
+        const typed = typeof req.body.notes === "string" ? req.body.notes.trim() : "";
+        return typed || drawingDefaults?.default_notes || null;
+      }
       if (f === "hundred_percent_inspection") {
         return req.body.hundred_percent_inspection !== undefined
           ? req.body.hundred_percent_inspection
@@ -1423,20 +1458,24 @@ router.delete("/:id/photos/:photoId", attachRole, (req, res) => {
   res.status(204).send();
 });
 
-// Shared guard for cert upload/delete: certs only belong on Incoming
-// Inspection, and like photos they freeze once the Data Sheet is signed.
+// Shared guard for attaching/removing files (certs on Incoming): same
+// access rules as photos, and they freeze once the Data Sheet is signed.
+// Leaves the sheet's type on req for the uploader's file filter.
 function checkCertEditable(req, res) {
-  const inspection = db.prepare("SELECT status, type FROM inspections WHERE id = ?").get(req.params.id);
+  const inspection = db
+    .prepare("SELECT i.status, i.type, p.client_id FROM inspections i JOIN parts p ON p.id = i.part_id WHERE i.id = ?")
+    .get(req.params.id);
   if (!inspection) {
     res.status(404).json({ error: "Inspection not found" });
     return false;
   }
-  if (inspection.type !== "incoming") {
-    res.status(400).json({ error: "Certs can only be attached to Incoming Inspection Data Sheets." });
-    return false;
-  }
+  req.inspectionType = inspection.type;
   if (!canAccessType(req.user.role, inspection.type)) {
     res.status(403).json({ error: "Operators can only create or edit In-Process Data Sheets." });
+    return false;
+  }
+  if (isCustomerRestricted(req.user) && !isAssignedToClient(req.user.id, inspection.client_id)) {
+    res.status(403).json({ error: "You're not assigned to this customer." });
     return false;
   }
   if (inspection.status !== "in_progress") {
@@ -1460,7 +1499,8 @@ router.get("/:id/certs", (req, res) => {
   res.json(certs);
 });
 
-// POST /api/inspections/:id/certs  (multipart/form-data: file required, PDF only)
+// POST /api/inspections/:id/certs  (multipart/form-data: file required --
+// PDF only on Incoming, see ATTACHMENT_EXTENSIONS for the rest)
 router.post(
   "/:id/certs",
   attachRole,
@@ -1468,21 +1508,24 @@ router.post(
     if (checkCertEditable(req, res)) next();
   },
   (req, res, next) => {
-    uploadCert.single("file")(req, res, (err) => {
+    uploadAttachment.single("file")(req, res, (err) => {
       if (!err) return next();
       const message =
-        err.code === "LIMIT_FILE_SIZE" ? "Cert PDFs must be 25 MB or smaller." : err.message || "Upload failed.";
+        err.code === "LIMIT_FILE_SIZE"
+          ? `Files must be ${ATTACHMENT_MAX_MB} MB or smaller.`
+          : err.message || "Upload failed.";
       res.status(400).json({ error: message });
     });
   },
   (req, res) => {
-    if (!req.file) return res.status(400).json({ error: "A PDF file is required." });
+    if (!req.file) return res.status(400).json({ error: "A file is required." });
 
     const result = db
       .prepare("INSERT INTO inspection_certs (inspection_id, file_path, original_name, uploaded_by) VALUES (?, ?, ?, ?)")
       .run(req.params.id, `/uploads/${req.file.filename}`, req.file.originalname, req.user.id);
 
-    recordAudit("inspection", req.params.id, "cert_uploaded", req.user.id, {
+    const action = req.inspectionType === "incoming" ? "cert_uploaded" : "file_uploaded";
+    recordAudit("inspection", req.params.id, action, req.user.id, {
       cert_id: result.lastInsertRowid,
       file_name: req.file.originalname,
     });
@@ -1505,10 +1548,11 @@ router.delete("/:id/certs/:certId", attachRole, (req, res) => {
   const cert = db
     .prepare("SELECT original_name FROM inspection_certs WHERE id = ? AND inspection_id = ?")
     .get(req.params.certId, req.params.id);
-  if (!cert) return res.status(404).json({ error: "Cert not found" });
+  if (!cert) return res.status(404).json({ error: "File not found" });
 
   db.prepare("DELETE FROM inspection_certs WHERE id = ?").run(req.params.certId);
-  recordAudit("inspection", req.params.id, "cert_deleted", req.user.id, {
+  const action = req.inspectionType === "incoming" ? "cert_deleted" : "file_deleted";
+  recordAudit("inspection", req.params.id, action, req.user.id, {
     cert_id: Number(req.params.certId),
     file_name: cert.original_name,
   });

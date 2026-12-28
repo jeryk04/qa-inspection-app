@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
+import { clientLabel } from "../lib/incoming";
 import PageNav from "../components/PageNav";
 import { useAuth } from "../context/AuthContext";
 import { useConfirm } from "../hooks/useConfirm";
@@ -149,7 +150,7 @@ export default function AdminUsers() {
 
   const trimmedClientQuery = clientQuery.trim().toLowerCase();
   const filteredClients = trimmedClientQuery
-    ? clients.filter((c) => c.name.toLowerCase().includes(trimmedClientQuery))
+    ? clients.filter((c) => clientLabel(c).toLowerCase().includes(trimmedClientQuery))
     : clients;
 
   const toggleClient = (clientId) => {
@@ -378,7 +379,7 @@ export default function AdminUsers() {
                                 checked={editForm.client_ids.has(c.id)}
                                 onChange={() => toggleClient(c.id)}
                               />
-                              {c.name}
+                              {clientLabel(c)}
                             </label>
                           ))}
                           {filteredClients.length === 0 && (

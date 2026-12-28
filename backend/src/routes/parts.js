@@ -2,9 +2,10 @@ const express = require("express");
 const db = require("../db");
 const attachRole = require("../middleware/attachRole");
 const requireRole = require("../middleware/requireRole");
-const { archiveOperation } = require("../lib/trash");
+const { archiveOperation, archivePart } = require("../lib/trash");
 const { isAssignedToClient, isCustomerRestricted } = require("../lib/operatorAccess");
 const { partSetupStatus } = require("../lib/partSetup");
+const { hasRole } = require("../lib/roles");
 
 const router = express.Router();
 
@@ -140,21 +141,30 @@ router.put("/:id", (req, res) => {
   }
 });
 
-// DELETE /api/parts/:id  (cascades to its drawings/inspections; blocked if any
-// inspection already has recorded measurements, to protect quality records)
+// DELETE /api/parts/:id -- takes its templates, operations and every Data
+// Sheet with it (the foreign keys cascade all the way down), so all of it is
+// saved to Recently Deleted first, where an admin can restore it. QC can't
+// delete someone's signed Data Sheets (see DELETE /api/inspections/:id), so
+// they can't do it by deleting the part either.
 router.delete("/:id", attachRole, requireRole("qc", "admin", "supervisor", "qa_manager"), (req, res) => {
-  try {
-    const result = db.prepare("DELETE FROM parts WHERE id = ?").run(req.params.id);
-    if (result.changes === 0) return res.status(404).json({ error: "Part not found" });
-    res.status(204).send();
-  } catch (err) {
-    if (err.code === "SQLITE_CONSTRAINT_FOREIGNKEY" || err.code === "SQLITE_CONSTRAINT_TRIGGER") {
+  const part = db.prepare("SELECT * FROM parts WHERE id = ?").get(req.params.id);
+  if (!part) return res.status(404).json({ error: "Part not found" });
+  if (!hasRole(req.user, "admin", "supervisor", "qa_manager")) {
+    const signed = db
+      .prepare("SELECT 1 FROM signatures s JOIN inspections i ON i.id = s.inspection_id WHERE i.part_id = ? LIMIT 1")
+      .get(part.id);
+    if (signed) {
       return res.status(409).json({
-        error: "This part can't be deleted because it already has recorded inspection measurements.",
+        error: "This part has signed Data Sheets, so you can't delete it. Ask an admin or supervisor to delete it.",
       });
     }
-    throw err;
   }
+
+  db.transaction(() => {
+    archivePart(db, part, req.user.id);
+    db.prepare("DELETE FROM parts WHERE id = ?").run(part.id);
+  })();
+  res.status(204).send();
 });
 
 // GET /api/parts/:partId/operations[?scope=setup|in_process]  (list
@@ -190,6 +200,15 @@ router.post("/:partId/operations", attachRole, requireRole("qc", "admin", "engin
   if (!name) return res.status(400).json({ error: "name is required" });
   if (!VALID_OPERATION_SCOPES.includes(scope)) {
     return res.status(400).json({ error: `scope must be one of: ${VALID_OPERATION_SCOPES.join(", ")}` });
+  }
+  // Operations are for Set-up/In-Process/Samples, which supplier parts
+  // don't have (see the same rule in inspections.js's POST /).
+  const folder = db
+    .prepare("SELECT c.name, c.incoming_category FROM parts p JOIN clients c ON c.id = p.client_id WHERE p.id = ?")
+    .get(req.params.partId);
+  if (!folder) return res.status(404).json({ error: "Part not found" });
+  if (folder.incoming_category) {
+    return res.status(400).json({ error: `${folder.name} is a supplier folder -- its parts only have Incoming Inspections.` });
   }
 
   try {

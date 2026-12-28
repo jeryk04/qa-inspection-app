@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { useConfirm } from "../hooks/useConfirm";
-import { INCOMING_ONLY_PARTS, INCOMING_ONLY_CLIENT_NAMES } from "../lib/incoming";
+import { isCustomer } from "../lib/incoming";
 import PageNav from "../components/PageNav";
 
 const MAX_RESULTS = 30;
@@ -56,28 +56,12 @@ export default function Clients() {
     return map;
   }, [clients]);
 
-  // A client that exists purely as an Incoming Inspection categorization
-  // bucket (see INCOMING_ONLY_CLIENT_NAMES) has nothing real to inspect via
-  // Final/Set-up/In-Process -- this page is never reached from the actual
-  // /incoming flow (that goes straight from IncomingFolders.jsx to
-  // Parts.jsx), so it's safe to filter these out unconditionally here. A
-  // "double duty" client like Kawasaki or TRB, which has real manufacturing
-  // parts too, is untouched.
-  const incomingOnlyClientIds = useMemo(() => {
-    const ids = new Set();
-    clients.forEach((c) => {
-      if (INCOMING_ONLY_CLIENT_NAMES.has(c.name)) ids.add(c.id);
-    });
-    return ids;
-  }, [clients]);
-
-  // For an Operator, `clients` itself already comes back pre-scoped to their
-  // assigned customers (see GET /api/clients) -- nothing extra to filter for
-  // that here, just the Incoming-only exclusion that applies to every role.
-  const visibleClients = useMemo(
-    () => clients.filter((c) => !incomingOnlyClientIds.has(c.id)),
-    [clients, incomingOnlyClientIds]
-  );
+  // Customers only: Incoming folders (suppliers, raw material) are separate
+  // rows with their own parts, reached from Incoming Inspection and Browse
+  // Suppliers -- even when one is named after a customer. For an Operator,
+  // `clients` already comes back scoped to their assigned customers (see
+  // GET /api/clients).
+  const visibleClients = useMemo(() => clients.filter(isCustomer), [clients]);
   const visibleClientIds = useMemo(() => new Set(visibleClients.map((c) => c.id)), [visibleClients]);
 
   // Parts land on the same next screen Parts.jsx sends them to: in_process,
@@ -102,16 +86,11 @@ export default function Clients() {
   }, [visibleClients, trimmedQuery]);
   const matchedParts = useMemo(() => {
     if (!trimmedQuery) return [];
-    // visibleClientIds already excludes pure-Incoming-only clients (and, for
-    // an operator, `clients` itself only ever contains their assigned
-    // customers to begin with) -- applied for everyone now, not just
-    // operators, so a QC search for a raw material or subcomponent part
-    // number doesn't surface a client that isn't even shown in the list above.
+    // Only customers' parts, so a supplier's part number never shows up here.
     return allParts
       .filter((p) => visibleClientIds.has(p.client_id))
-      .filter((p) => !INCOMING_ONLY_PARTS.has(`${clientNameById.get(p.client_id)}:${p.part_number}`))
       .filter((p) => p.part_number.toLowerCase().includes(trimmedQuery));
-  }, [allParts, trimmedQuery, visibleClientIds, clientNameById]);
+  }, [allParts, trimmedQuery, visibleClientIds]);
 
   useEffect(() => {
     if (!contextMenu) return;

@@ -392,6 +392,12 @@ if (!db.prepare("PRAGMA table_info(inspections)").all().some((c) => c.name === "
   db.exec("ALTER TABLE inspections ADD COLUMN revision TEXT");
 }
 
+// A template's automatic note (see schema.sql). NULL/none for every
+// existing template.
+if (!db.prepare("PRAGMA table_info(balloon_drawings)").all().some((c) => c.name === "default_notes")) {
+  db.exec("ALTER TABLE balloon_drawings ADD COLUMN default_notes TEXT");
+}
+
 // Final Inspection's automatic Quantity count from boxes (see schema.sql).
 // NULL/off for every existing template -- nothing changes until QC sets it.
 const balloonDrawingsColumnsForBoxes = db.prepare("PRAGMA table_info(balloon_drawings)").all();
@@ -416,6 +422,31 @@ if (!db.prepare("PRAGMA table_info(clients)").all().some((c) => c.name === "inco
       for (const name of names) setCategory.run(category, name);
     }
   })();
+}
+
+// Data fixes that must run exactly once (unlike the column checks above,
+// nothing in the schema shows whether they've been applied).
+db.exec(`CREATE TABLE IF NOT EXISTS data_migrations (
+  name        TEXT PRIMARY KEY,
+  details     TEXT,
+  applied_at  TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+
+// Separates customers from same-named supplier folders -- see
+// lib/splitSupplierFolders.js. All or nothing: an error rolls it back.
+if (!db.prepare("SELECT 1 FROM data_migrations WHERE name = 'split-supplier-folders'").get()) {
+  const { splitSupplierFolders } = require("./lib/splitSupplierFolders");
+  const report = db.transaction(() => {
+    const result = splitSupplierFolders(db);
+    db.prepare("INSERT INTO data_migrations (name, details) VALUES ('split-supplier-folders', ?)").run(JSON.stringify(result));
+    return result;
+  })();
+  for (const r of report) {
+    console.log(
+      `Split "${r.name}": ${r.kept} part(s) stay with the customer, ${r.moved} moved to the supplier folder` +
+        (r.both.length ? `, ${r.both.length} now on both sides (${r.both.join(", ")})` : "")
+    );
+  }
 }
 
 module.exports = db;

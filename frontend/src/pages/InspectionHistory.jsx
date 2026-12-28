@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { clientLabel } from "../lib/incoming";
 import { useAuth } from "../context/AuthContext";
 import { hasAnyRole, canDeleteInspection } from "../lib/roles";
 import { useConfirm } from "../hooks/useConfirm";
@@ -142,7 +143,7 @@ export default function InspectionHistory() {
           <option value="">All customers</option>
           {clients.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.name}
+              {clientLabel(c)}
             </option>
           ))}
         </select>

@@ -84,6 +84,20 @@ function hasPerOperationRequirement(inspection) {
 // living in this editable header-fields system at all.
 const BOOLEAN_HEADER_FIELDS = ["requires_in_process", "cert_required"];
 
+// The file types the Files section takes -- keep in step with
+// backend/src/routes/inspections.js's ATTACHMENT_EXTENSIONS. (Incoming's
+// Certs section takes PDF only.)
+const ATTACHMENT_ACCEPT =
+  ".pdf,.doc,.docx,.xls,.xlsx,.xlsm,.csv,.txt,.rtf,.ppt,.pptx,.msg," +
+  ".png,.jpg,.jpeg,.gif,.bmp,.webp,.tif,.tiff,.heic," +
+  ".dxf,.dwg,.step,.stp,.igs,.iges,.stl,.zip";
+
+// The short type badge next to an attached file, e.g. "XLSX".
+function fileBadge(name) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1, dot + 5).toUpperCase() : "FILE";
+}
+
 const ACTION_LABELS = {
   created: "Created",
   header_updated: "Header updated",
@@ -94,11 +108,15 @@ const ACTION_LABELS = {
   photo_deleted: "Photo removed",
   cert_uploaded: "Cert attached",
   cert_deleted: "Cert removed",
+  file_uploaded: "File attached",
+  file_deleted: "File removed",
   tolerance_rechecked: "Spec changed — results re-checked",
   status_changed: "Status changed",
   signed_approved: "Signed — Approved",
   signed_rejected: "Signed — Rejected",
   unlocked: "Reopened for editing",
+  deleted: "Deleted",
+  restored: "Restored from Recently Deleted",
 };
 
 // Dot color in the History timeline -- the two signing outcomes get their
@@ -193,12 +211,14 @@ export default function InspectionCapture() {
   const [photos, setPhotos] = useState([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState(null);
-  // Supplier cert PDFs -- Incoming Inspection only (see the Certs section).
+  // Attached files: the supplier's cert PDFs on Incoming (the Certs
+  // section), general supporting files on every other type (Files).
   const [certs, setCerts] = useState([]);
   const [uploadingCert, setUploadingCert] = useState(false);
   const [certError, setCertError] = useState(null);
 
   const isLocked = inspection ? inspection.status !== "in_progress" : false;
+  const isIncoming = inspection?.type === "incoming";
   // In-Process re-inspection reminder countdown (see lib/reminders.js) --
   // last_reading_at stays current because every save re-fetches the
   // inspection (refreshInspection below).
@@ -407,9 +427,7 @@ export default function InspectionCapture() {
 
       api.getAuditLog(inspectionId).then(setAuditLog).catch(() => {});
       api.getInspectionPhotos(inspectionId).then(setPhotos).catch(() => {});
-      if (insp.type === "incoming") {
-        api.getInspectionCerts(inspectionId).then(setCerts).catch(() => {});
-      }
+      api.getInspectionCerts(inspectionId).then(setCerts).catch(() => {});
     } catch (e) {
       setError(e.message);
     }
@@ -939,7 +957,8 @@ export default function InspectionCapture() {
   };
 
   const handleDeleteCert = async (cert) => {
-    if (!(await confirm(`Remove cert "${cert.original_name}"?`))) return;
+    const kind = inspection.type === "incoming" ? "cert" : "file";
+    if (!(await confirm(`Remove ${kind} "${cert.original_name}"?`))) return;
     setCertError(null);
     try {
       await api.deleteInspectionCert(inspectionId, cert.id);
@@ -1771,64 +1790,68 @@ export default function InspectionCapture() {
         </section>
       )}
 
-      {inspection.type === "incoming" && (
-        <section className="form-card">
-          <div className="form-card-header">
-            <h2>Certs</h2>
-            {!isLocked && (
-              <label className={`secondary-btn photo-upload-btn${uploadingCert ? " photo-upload-btn-disabled" : ""}`}>
-                {uploadingCert ? "Uploading..." : "+ Attach PDF"}
-                <input
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  multiple
-                  onChange={handleCertsSelected}
-                  disabled={uploadingCert}
-                  hidden
-                />
-              </label>
-            )}
-          </div>
-          {certError && <p className="error">{certError}</p>}
-          {!isLocked && header.cert_required && certs.length === 0 && (
-            <p className="warning-note">
-              Certification required — attach the cert PDF before this Data Sheet can be approved.
-            </p>
+      <section className="form-card">
+        <div className="form-card-header">
+          <h2>{isIncoming ? "Certs" : "Files"}</h2>
+          {!isLocked && (
+            <label className={`secondary-btn photo-upload-btn${uploadingCert ? " photo-upload-btn-disabled" : ""}`}>
+              {uploadingCert ? "Uploading..." : isIncoming ? "+ Attach PDF" : "+ Attach file"}
+              <input
+                type="file"
+                accept={isIncoming ? "application/pdf,.pdf" : ATTACHMENT_ACCEPT}
+                multiple
+                onChange={handleCertsSelected}
+                disabled={uploadingCert}
+                hidden
+              />
+            </label>
           )}
-          {certs.length === 0 ? (
-            <p className="muted">
-              {isLocked ? "No certs attached." : "Attach the supplier's material cert / CoC as a PDF."}
-            </p>
-          ) : (
-            <ul className="cert-list">
-              {certs.map((cert) => (
-                <li key={cert.id} className="cert-list-item">
-                  <span className="cert-badge">PDF</span>
-                  <span className="cert-list-body">
-                    <a href={`${API_ORIGIN}${cert.file_path}`} target="_blank" rel="noreferrer">
-                      {cert.original_name}
-                    </a>
-                    <span className="muted">
-                      {cert.uploaded_by_name ? `${cert.uploaded_by_name} · ` : ""}
-                      {timeAgo(cert.created_at)}
-                    </span>
+        </div>
+        {certError && <p className="error">{certError}</p>}
+        {isIncoming && !isLocked && header.cert_required && certs.length === 0 && (
+          <p className="warning-note">
+            Certification required — attach the cert PDF before this Data Sheet can be approved.
+          </p>
+        )}
+        {certs.length === 0 ? (
+          <p className="muted">
+            {isIncoming
+              ? isLocked
+                ? "No certs attached."
+                : "Attach the supplier's material cert / CoC as a PDF."
+              : isLocked
+                ? "No files attached."
+                : "Optional — attach a document (PDF, Word, Excel, CAD, ...) if this inspection needs one."}
+          </p>
+        ) : (
+          <ul className="cert-list">
+            {certs.map((cert) => (
+              <li key={cert.id} className="cert-list-item">
+                <span className="cert-badge">{fileBadge(cert.original_name)}</span>
+                <span className="cert-list-body">
+                  <a href={`${API_ORIGIN}${cert.file_path}`} target="_blank" rel="noreferrer">
+                    {cert.original_name}
+                  </a>
+                  <span className="muted">
+                    {cert.uploaded_by_name ? `${cert.uploaded_by_name} · ` : ""}
+                    {timeAgo(cert.created_at)}
                   </span>
-                  {!isLocked && (
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn-danger"
-                      title="Remove cert"
-                      onClick={() => handleDeleteCert(cert)}
-                    >
-                      ×
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+                </span>
+                {!isLocked && (
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-danger"
+                    title={isIncoming ? "Remove cert" : "Remove file"}
+                    onClick={() => handleDeleteCert(cert)}
+                  >
+                    ×
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {!isLocked && canSign && (
         <section className="form-card signoff-card">

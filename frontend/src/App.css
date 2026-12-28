@@ -1602,6 +1602,25 @@ h2 {
   font-size: 13px;
 }
 
+/* DataSheetTemplate.jsx -- automatic note setting. */
+.default-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 640px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+
+.default-note label {
+  font-weight: 500;
+}
+
+.default-note .inline-form {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 /* InspectionCapture.jsx -- automatic Quantity count hint under Quantity. */
 .box-count-hint {
   font-size: 12px;

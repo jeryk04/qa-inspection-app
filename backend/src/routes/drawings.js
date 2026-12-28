@@ -273,11 +273,13 @@ function createRevision({ partId, operationId, imagePath, revisionLabel, version
          SELECT ?, status, notes, content_fingerprint, reviewed_by, reviewed_at
          FROM template_reviews WHERE drawing_id = ?`
       ).run(newDrawingId, priorDrawing.id);
-      // A new revision keeps its reminder schedule and box count setup.
+      // A new revision keeps its reminder schedule, box count setup and
+      // automatic note.
       db.prepare(
         `UPDATE balloon_drawings SET
-           (reinspect_interval_minutes, box_pieces_per_box, box_samples_per_box) =
-           (SELECT reinspect_interval_minutes, box_pieces_per_box, box_samples_per_box FROM balloon_drawings WHERE id = ?)
+           (reinspect_interval_minutes, box_pieces_per_box, box_samples_per_box, default_notes) =
+           (SELECT reinspect_interval_minutes, box_pieces_per_box, box_samples_per_box, default_notes
+            FROM balloon_drawings WHERE id = ?)
          WHERE id = ?`
       ).run(priorDrawing.id, newDrawingId);
       for (const p of getPointsForDrawing.all(priorDrawing.id)) {
@@ -312,6 +314,7 @@ router.put("/:id", attachRole, requireRole("qc", "admin", "engineer", "superviso
     reinspect_interval_minutes,
     box_pieces_per_box,
     box_samples_per_box,
+    default_notes,
   } = req.body;
   // Built field-by-field (not a blanket COALESCE) since revision_label's own
   // "clear it" gesture is an empty string -- which needs to actually write
@@ -357,6 +360,18 @@ router.put("/:id", attachRole, requireRole("qc", "admin", "engineer", "superviso
     }
     setClauses.push("box_pieces_per_box = ?", "box_samples_per_box = ?");
     params.push(off ? null : pieces, off ? null : samples);
+  }
+  // Automatic note: blank turns it off. Only new Data Sheets get it.
+  if (default_notes !== undefined) {
+    if (default_notes !== null && typeof default_notes !== "string") {
+      return res.status(400).json({ error: "The automatic note must be text." });
+    }
+    const note = default_notes?.trim() || null;
+    if (note && note.length > 4000) {
+      return res.status(400).json({ error: "The automatic note can be at most 4000 characters." });
+    }
+    setClauses.push("default_notes = ?");
+    params.push(note);
   }
   if (setClauses.length > 0) {
     params.push(req.params.id);

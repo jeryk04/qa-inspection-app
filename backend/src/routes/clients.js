@@ -4,6 +4,7 @@ const attachRole = require("../middleware/attachRole");
 const requireRole = require("../middleware/requireRole");
 const { isAssignedToClient, isCustomerRestricted } = require("../lib/operatorAccess");
 const { INCOMING_CATEGORIES } = require("../lib/incomingCategories");
+const { recordedSheetsForClient } = require("../lib/recordedWork");
 
 const router = express.Router();
 
@@ -49,20 +50,16 @@ router.post("/", attachRole, requireRole("qc", "admin", "engineer", "supervisor"
   }
 
   if (incomingCategory) {
-    // A supplier that's also an existing customer (e.g. Siemens) is filed
-    // under that same client record rather than a duplicate -- see the
-    // "double duty" note in frontend lib/incoming.js.
+    // Only other Incoming folders count as duplicates: a supplier named
+    // after a customer (e.g. Siemens) is its own separate folder, with its
+    // own parts -- never the customer's row (see lib/splitSupplierFolders.js).
     const existing = db
-      .prepare("SELECT * FROM clients WHERE lower(trim(name)) = lower(?) ORDER BY id LIMIT 1")
+      .prepare("SELECT * FROM clients WHERE lower(trim(name)) = lower(?) AND incoming_category IS NOT NULL LIMIT 1")
       .get(name);
     if (existing) {
-      if (existing.incoming_category) {
-        return res.status(409).json({
-          error: `"${existing.name}" is already in Incoming Inspection (${existing.incoming_category}).`,
-        });
-      }
-      db.prepare("UPDATE clients SET incoming_category = ? WHERE id = ?").run(incomingCategory, existing.id);
-      return res.json(db.prepare("SELECT * FROM clients WHERE id = ?").get(existing.id));
+      return res.status(409).json({
+        error: `"${existing.name}" is already in Incoming Inspection (${existing.incoming_category}).`,
+      });
     }
   }
 
@@ -86,9 +83,15 @@ router.put("/:id", attachRole, requireRole("qc", "admin", "supervisor", "qa_mana
   res.json(client);
 });
 
-// DELETE /api/clients/:id  (cascades to its parts/drawings/inspections; blocked if
-// any inspection already has recorded measurements, to protect quality records)
+// DELETE /api/clients/:id  (cascades to its parts/drawings/blank Data Sheets;
+// blocked if any Data Sheet has something recorded, to protect quality records)
 router.delete("/:id", attachRole, requireRole("qc", "admin", "supervisor", "qa_manager"), (req, res) => {
+  const recorded = recordedSheetsForClient(req.params.id);
+  if (recorded > 0) {
+    return res.status(409).json({
+      error: `This folder can't be deleted because its parts have ${recorded} Data Sheet${recorded === 1 ? "" : "s"} with recorded data.`,
+    });
+  }
   try {
     const result = db.prepare("DELETE FROM clients WHERE id = ?").run(req.params.id);
     if (result.changes === 0) return res.status(404).json({ error: "Client not found" });

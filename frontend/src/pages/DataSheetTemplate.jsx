@@ -81,6 +81,9 @@ export default function DataSheetTemplate() {
   const [boxPieces, setBoxPieces] = useState("");
   const [boxSamples, setBoxSamples] = useState("");
   const [savingBoxCount, setSavingBoxCount] = useState(false);
+  // Automatic note -- copied into the Notes of every new Data Sheet.
+  const [defaultNote, setDefaultNote] = useState("");
+  const [savingDefaultNote, setSavingDefaultNote] = useState(false);
 
   const [specEdits, setSpecEdits] = useState({}); // pointId -> { balloon_number, max_spec, min_spec, mean_value, is_check_column }
   const [newColumns, setNewColumns] = useState([]); // [{ id: <temp negative id> }, ...] — not yet persisted
@@ -176,6 +179,7 @@ export default function DataSheetTemplate() {
         applyReminderState(d.reinspect_interval_minutes);
         setBoxPieces(d.box_pieces_per_box != null ? String(d.box_pieces_per_box) : "");
         setBoxSamples(d.box_samples_per_box != null ? String(d.box_samples_per_box) : "");
+        setDefaultNote(d.default_notes ?? "");
         setNewColumns([]);
         setColumnOrder(d.points.map((p) => p.id));
         const specState = {};
@@ -310,6 +314,21 @@ export default function DataSheetTemplate() {
       setError(e.message);
     } finally {
       setSavingBoxCount(false);
+    }
+  };
+
+  // Pass turnOff to clear the note (setting off).
+  const handleSaveDefaultNote = async (turnOff = false) => {
+    setSavingDefaultNote(true);
+    setError(null);
+    try {
+      const updated = await api.updateDrawing(drawing.id, { default_notes: turnOff ? null : defaultNote });
+      setDrawing(updated);
+      setDefaultNote(updated.default_notes ?? "");
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setSavingDefaultNote(false);
     }
   };
 
@@ -534,7 +553,7 @@ export default function DataSheetTemplate() {
           (PartSetup.jsx) -- shown here read-only. */}
       <PartDrawingCard partId={partId} setupHref={`/parts/${partId}/setup${type === "incoming" ? "?supplier=1" : ""}`} />
 
-      {drawing && (type === "in_process" || type === "final") && (
+      {drawing && (
       <section className="card template-section">
         <h2>Settings</h2>
           <>
@@ -663,6 +682,42 @@ export default function DataSheetTemplate() {
               </div>
             )}
 
+            <div className="default-note">
+              <label htmlFor="default-note-input">Automatic note</label>
+              <textarea
+                id="default-note-input"
+                className="notes-textarea"
+                rows={3}
+                maxLength={4000}
+                value={defaultNote}
+                onChange={(e) => setDefaultNote(e.target.value)}
+                placeholder="e.g. Deburr all edges. Verify thread with go/no-go gauge."
+              />
+              <div className="inline-form">
+                <button
+                  type="button"
+                  onClick={() => handleSaveDefaultNote()}
+                  disabled={savingDefaultNote || defaultNote.trim() === (drawing.default_notes ?? "")}
+                >
+                  Save note
+                </button>
+                {drawing.default_notes && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveDefaultNote(true)}
+                    disabled={savingDefaultNote}
+                    className="secondary-btn"
+                  >
+                    Turn off
+                  </button>
+                )}
+                <span className="muted reinspect-reminder-hint">
+                  {drawing.default_notes ? "On. " : "Off. "}
+                  Every new Data Sheet on this template starts with this text in its Notes; the inspector can still
+                  edit it. Data Sheets already started don't change.
+                </span>
+              </div>
+            </div>
           </>
       </section>
       )}

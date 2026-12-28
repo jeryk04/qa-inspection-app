@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { hasAnyRole } from "../lib/roles";
 import { api } from "../api/client";
+import { clientLabel } from "../lib/incoming";
 import { greeting, timeAgo, ROLE_LABELS, resultLabel, typeLabel, orderRefLabel } from "../lib/format";
 import TrendLine from "../components/charts/TrendLine";
 import RankedBars from "../components/charts/RankedBars";
@@ -325,7 +326,7 @@ function RecentActivity({ baseParams = {}, showTypeFilter = true, storageKey = "
             <option value="">All customers</option>
             {customers.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {clientLabel(c)}
               </option>
             ))}
           </select>
@@ -691,7 +692,7 @@ function PartAnalyticsSection({ jumpToPart }) {
     api.getClients().then(setClients).catch(() => {});
   }, []);
 
-  const clientNameById = useMemo(() => new Map(clients.map((c) => [c.id, c.name])), [clients]);
+  const clientNameById = useMemo(() => new Map(clients.map((c) => [c.id, clientLabel(c)])), [clients]);
 
   const groupsByClient = useMemo(() => {
     const map = new Map();

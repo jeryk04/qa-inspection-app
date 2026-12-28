@@ -111,6 +111,10 @@ CREATE TABLE IF NOT EXISTS balloon_drawings (
   -- partial box still counts as a full box). Read live from the template.
   box_pieces_per_box  INTEGER,
   box_samples_per_box INTEGER,
+  -- Automatic note (any type): copied into the Notes of every new Data
+  -- Sheet created on this template, where the inspector can still edit
+  -- it. NULL = none. Changing it never touches sheets already started.
+  default_notes TEXT,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -271,7 +275,10 @@ CREATE INDEX IF NOT EXISTS idx_inspection_photos_inspection ON inspection_photos
 -- as PDFs to an Incoming Inspection Data Sheet -- Material, Subcomponent and
 -- Subcontractor alike. Kept separate from inspection_photos since a cert is
 -- a document of record, not a visual reference, and needs its original file
--- name shown. Zero or more per inspection.
+-- name shown. Zero or more per inspection. On every other Data Sheet type
+-- (Final, Set-up, In-Process) the same table holds general attached files
+-- (any allowed document/image/CAD type, see routes/inspections.js's
+-- ATTACHMENT_EXTENSIONS), shown as "Files" instead of "Certs".
 CREATE TABLE IF NOT EXISTS inspection_certs (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   inspection_id INTEGER NOT NULL REFERENCES inspections(id) ON DELETE CASCADE,
@@ -320,10 +327,9 @@ CREATE TABLE IF NOT EXISTS signatures (
 
 -- Admin recycle bin. A row captures everything needed to fully restore
 -- something an admin-triggered cascade delete removed (see
--- backend/src/lib/trash.js) -- entity_type is only 'operation' today
--- (deleting an Operation now cascades its Data Sheet Template and
--- inspection history instead of being blocked), but the shape is generic
--- so another entity type can reuse it later without a redesign.
+-- backend/src/lib/trash.js) -- entity_type is 'operation' or 'part'
+-- (with its templates and inspection history) or 'inspection' (one Data
+-- Sheet); the shape is generic so another type can reuse it later.
 -- restored_at stays NULL while the item is still recoverable; once
 -- restored (or purged) it's kept for its own record of who did what.
 CREATE TABLE IF NOT EXISTS deleted_items (
